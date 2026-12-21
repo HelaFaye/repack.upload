@@ -162,10 +162,24 @@ For exact ranges, map the half-open interval `[offset_bytes, offset_bytes + bin_
 
 For `source_span`, preserve the full approximate source extent and map only where the relationship is defensible. Ignore `address_only` for archive mapping.
 
-## Future consumers
+## Future consumers and staged vicerpf integration
 
-A first `vicerpf profile inspect` should be read-only and report format version, coverage, dropped events, source-match quality, range-to-entry intersections, and unresolved/ambiguous ranges.
+### Stage 1: read-only profile inspection
 
-Only after that should a separate opt-in planning command generate a dry-run hot-range/entry layout plan. Any future archive rewrite must preserve table order and logical entry identity, keep the source untouched, write to a distinct output, emit before/after offset manifests, and pass structural plus deep read-back verification. Warm-up may only read selected ranges into the host OS cache; it does not load assets into the game's address space and does not guarantee lower in-game latency.
+The current `vicerpf profile inspect` implementation (the separate draft vicerpf PR #6) validates the sidecar without opening a game folder or archive. It reports the format/version, declared coverage, dropped-event completeness, provenance precision, source-path scope, source-fingerprint quality, run-level totals, and explicit mapping blockers. It does **not** resolve archive entries, calculate range-to-entry intersections, or generate a repack/prefetch plan.
 
-No profile should automatically trigger file selection for upload, prefetch, warm-up, or archive rewriting.
+This is intentionally the first gate. A structurally valid profile is not necessarily complete, and a title-relative path is not proof that the selected local file is the same file observed during capture.
+
+### Stage 2: separate, read-only source and entry mapping
+
+A later mapping operation must require an explicitly supplied local package root and must independently verify each selected source against producer-recorded identity metadata before using its offsets. It must canonicalize paths beneath the selected root, reject traversal and symlink/reparse escapes, and never accept a basename-only match. The current OpenEra/SixEra exporter writes `size_bytes` and `sha256` as null, so current profiles **cannot pass this identity gate**; mapping remains blocked until the producer records a trustworthy fingerprint or an equally strong, documented identity proof is available.
+
+After source identity is established, the mapping report may resolve exact source intervals to verified archive storage extents and chunk descriptors. It must preserve every intersection, including ranges that cross entry/chunk boundaries, and distinguish headers, tables, padding, nested archives and payload extents. `source_span` remains approximate and must not be expanded into fabricated exact offsets; `address_only` remains unmappable. The report must list unresolved, ambiguous, unsupported and unverified ranges explicitly. Mapping is read-only and does not authorize optimization.
+
+### Stage 3: opt-in, dry-run planning
+
+Only a separate, explicit planning command may consume a complete, identity-verified mapping report to produce a hot-range/entry layout proposal. It must preserve request frequency and byte counts, retain provenance precision, and avoid treating per-bucket durations as additive device time. The plan must state its coverage and identity prerequisites and include unresolved ranges and confidence/quality limits. Opening an archive or inspecting a profile must never invoke this stage automatically.
+
+Any later archive rewrite must preserve table order and logical entry identity, keep the source untouched, write to a distinct output, emit before/after offset manifests, and pass structural plus deep read-back verification. Warm-up may only read selected ranges into the host OS cache; it does not load assets into the game's address space and does not guarantee lower in-game latency.
+
+No profile should automatically trigger file selection for upload, mapping, prefetch, warm-up, or archive rewriting.
