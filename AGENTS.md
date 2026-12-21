@@ -56,6 +56,9 @@ Encryption is a confidentiality control, not a licence, authorization, or policy
 Read `docs/ACCESS-PROFILE-FORMAT.md` before changing profile handling.
 
 - Distinguish file-source I/O, DirectStorage memory-source operations, sampled CPU memory reads, and shader/GPU accesses. Never present one as another.
+- The current OpenEra/SixEra runtime emits versioned `access.json` with all stored ranges and redacted process addresses. The companion `access.txt` is capped at 128 ranges and can contain raw process addresses; never use it as an import source.
+- Keep both profile files local by default. `access.json` still exposes title-relative paths, offsets, access frequencies, and timing, and its current producer leaves source size/hash and run identity fields null.
+- Require `ranges_complete == true` and independently verified source identity before considering any profile for entry mapping or layout planning. `dropped_event_count > 0`, missing fingerprints, or ambiguous mappings must block optimization.
 - Preserve repeated request counts, byte counts, offset granularity, provenance precision, and capture coverage. Never expand a coarse bucket into invented byte-level accesses.
 - Preserve the difference between `exact`, `source_span`, and `address_only`. A source span is approximate; address-only data cannot be joined to an archive entry.
 - Never export raw process virtual addresses. Do not upload raw paths, offsets, title/build identifiers, workload identifiers, or real profiles by default. Publicly transferable profiles require explicit approval and a sanitization step; sanitization must not leave enough data to reconstruct a restricted asset map.
