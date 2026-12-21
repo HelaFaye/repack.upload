@@ -100,7 +100,7 @@ The `producer.name` value is `OpenEra` or `SixEra`, according to the build; this
     "file_requests": 3,
     "file_bytes": 98304,
     "memory_requests": 4,
-    "memory_bytes": 73728,
+    "memory_bytes": 77824,
     "unattributed_memory_requests": 1,
     "dropped_event_count": 0
   }
