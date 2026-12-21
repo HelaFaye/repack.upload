@@ -6,7 +6,7 @@
 
 OpenEra currently writes a human-readable `access.txt`. It is useful for local inspection, but it is not a safe or complete interchange format:
 
-- the current report prints at most 128 range rows and does not identify the number omitted;
+- the current OpenEra feature branch prints at most 128 ranges, ordered by request count, and reports the shown, total, and omitted counts; it is still incomplete when more than 128 ranges exist;
 - it has no machine-readable schema version or complete run context;
 - an `address_only` row contains a process virtual address in its offset column;
 - the per-range duration is source-operation time, not physical storage latency;
@@ -152,7 +152,7 @@ No profile should automatically trigger prefetch, warm-up, file selection for up
 ## Current state
 
 - OpenEra currently emits only `access.txt`; it does not yet emit this versioned JSON format.
-- Current `access.txt` prints no more than 128 range rows and does not report how many were omitted. It is not a complete interchange source.
+- Current `access.txt` is human-readable and prints at most 128 ranges. The current OpenEra feature branch identifies the shown, total, and omitted counts, but the report is still incomplete when more than 128 ranges exist and has no stable machine-readable schema.
 - The DirectStorage collector does not observe arbitrary CPU loads/stores, GPU shader reads, or all ordinary OS file I/O.
 - `vicerpf` currently supports archive read/write and repack operations but has no profile importer or profile-guided layout/warm-up command.
 - This contract must be implemented and validated on synthetic profiles before any real profile is used.
