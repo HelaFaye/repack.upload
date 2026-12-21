@@ -1,28 +1,16 @@
 # Access-profile interchange format
 
-**Status:** draft contract for the first versioned profile importer/exporter. This document is a design contract, not a claim that current OpenEra or vicerpf builds already write or consume this format.
+**Status:** version 1 is emitted as `access.json` by the current OpenEra and SixEra telemetry feature branches. This document defines the emitted contract. No importer, vicerpf command, automatic warm-up, or profile-guided archive rewrite is implemented yet.
 
-## Why a new format is needed
+## Purpose and boundary
 
-OpenEra currently writes a human-readable `access.txt`. It is useful for local inspection, but it is not a safe or complete interchange format:
+The profile preserves repeated DirectStorage file-source and explicit memory-source operations, source-offset buckets, memory provenance precision, and collector coverage. It is a measurement artifact, not an asset manifest, payload format, replay trace, CPU/GPU profiler, or permission to transfer game data.
 
-- the current OpenEra feature branch prints at most 128 ranges, ordered by request count, and reports the shown, total, and omitted counts; it is still incomplete when more than 128 ranges exist;
-- it has no machine-readable schema version or complete run context;
-- an `address_only` row contains a process virtual address in its offset column;
-- the per-range duration is source-operation time, not physical storage latency;
-- a range row is a 64 KiB aggregate, not a byte-exact trace.
+The runtime also writes `access.txt` for local human inspection. That text view shows no more than 128 ranges and may include raw process virtual addresses for `address_only` observations. Do not use it as an interchange input. `access.json` exports every range in the recorded snapshot and redacts raw process addresses.
 
-Do not build an importer that treats the current text report as a complete profile. Do not use it to reorder/repack an archive. Add a versioned structured exporter with explicit truncation, privacy, and coverage metadata first.
+## Version 1 example
 
-## Goals and non-goals
-
-The format must preserve repeated accesses to the same ranges and distinguish file reads from explicit memory-source reads. It must carry enough provenance to map only verified source ranges to an archive and its stored entries/chunks. It must also state what the producer did not observe.
-
-It is not a payload format, a game-file manifest, a decryption-key container, a replay trace, a CPU/GPU profiler, or a permission to upload title data.
-
-## Version 1 envelope
-
-The first version is UTF-8 JSON with this top-level shape:
+All values below are synthetic. This sample illustrates the exact/source-span/address-only record shapes; actual reports omit range kinds that did not occur.
 
 ```json
 {
@@ -30,7 +18,7 @@ The first version is UTF-8 JSON with this top-level shape:
   "format_version": 1,
   "producer": {
     "name": "OpenEra",
-    "revision": "git-commit",
+    "revision": null,
     "instrumentation": "directstorage-source-v1"
   },
   "run": {
@@ -45,8 +33,8 @@ The first version is UTF-8 JSON with this top-level shape:
       "filesystem": null
     },
     "host": {
-      "os": null,
-      "architecture": null
+      "os": "Windows",
+      "architecture": "x86_64"
     }
   },
   "coverage": {
@@ -57,9 +45,11 @@ The first version is UTF-8 JSON with this top-level shape:
     "cpu_loads": "not_observed",
     "gpu_shader_loads": "not_observed",
     "ordinary_file_io": "not_observed",
-    "sampling": "complete_for_declared_event_sources",
+    "sampling": "unsampled",
     "ranges_complete": true,
+    "range_count": 3,
     "omitted_range_count": 0,
+    "dropped_event_count": 0,
     "duration_semantics": "source_operation_time_inclusive_per_touched_bucket"
   },
   "sources": [
@@ -82,77 +72,99 @@ The first version is UTF-8 JSON with this top-level shape:
       "memory_requests": 2,
       "memory_bytes": 65536,
       "duration_ns": 1200000
+    },
+    {
+      "source_id": "s0",
+      "precision": "source_span",
+      "offset_bytes": 262144,
+      "extent_bytes": 32768,
+      "file_requests": 0,
+      "file_bytes": 0,
+      "memory_requests": 1,
+      "memory_bytes": 8192,
+      "duration_ns": 140000
+    },
+    {
+      "source_id": null,
+      "precision": "address_only",
+      "offset_bytes": null,
+      "extent_bytes": 4096,
+      "file_requests": 0,
+      "file_bytes": 0,
+      "memory_requests": 1,
+      "memory_bytes": 4096,
+      "duration_ns": 9000
     }
   ],
   "totals": {
     "file_requests": 3,
     "file_bytes": 98304,
-    "memory_requests": 2,
-    "memory_bytes": 65536,
-    "unattributed_memory_requests": 0
+    "memory_requests": 4,
+    "memory_bytes": 73728,
+    "unattributed_memory_requests": 1,
+    "dropped_event_count": 0
   }
 }
 ```
 
-The example values are synthetic. Producers must not fill unknown fields with guesses. Use `null` or the stated `unknown`/ `not_observed` value until an actual measurement is available.
+The producer intentionally writes unknown run/build/storage fields and source file sizes/hashes as `null`; it does not infer values from paths or file names. The source revision is also null until a reproducible build revision is embedded.
 
-## Field semantics
+## Envelope and field semantics
 
-- `format` and `format_version` identify the format. Unknown major versions must be rejected, not interpreted best-effort.
-- `producer.revision` pins the exact source/build that collected the profile. A version string alone is not sufficient for reproducibility.
-- `run` describes the collection context. Timestamps are RFC 3339 UTC. `cache_state` is one of `cold`, `warm`, or `unknown`; `storage.medium` is a declared value such as `nvme`, `ssd`, `hdd`, `network`, or `unknown`.
-- `coverage.event_sources` explicitly lists observed event sources. A DirectStorage memory-source request is not an arbitrary CPU memory load. Do not mark CPU/GPU or ordinary file I/O as observed unless a dedicated collector actually instruments it.
-- `sampling` must describe whether the declared event sources are complete or sampled. If sampled, include the actual sampling method and rate in a future compatible extension; do not call a sample count exact.
-- `ranges_complete` is true only if every range produced by the collector is present. If a producer truncates, it must set it to false and give an exact `omitted_range_count` when known. Consumers must reject incomplete profiles for layout optimization; they may display them as incomplete observations.
-- Each `source_id` references one `sources` item. `path` is normalized and relative to the title's data root; absolute host paths are forbidden. `size_bytes` and `sha256` identify the actual source file when available. A missing fingerprint must be treated as an unverified source match.
-- For `precision: "exact"`, `offset_bytes` is the base of the source's 64 KiB bucket and `bin_size_bytes` is 65536. Byte totals are observed bytes intersecting that bucket; request counts are the number of requests intersecting the bucket. A request spanning several buckets contributes one request to each touched bucket.
-- For `precision: "source_span"`, `offset_bytes` is the known source-span start and `extent_bytes` is the complete source span. This is approximate provenance for transformed/decompressed data, not a one-to-one byte map. Do not split it into inferred exact buckets.
-- For `precision: "address_only"`, `source_id` and `offset_bytes` must be null; `extent_bytes` may describe the observed memory range. Never serialize the raw process address. Address-only observations cannot map to archive entries and must not affect repack priorities.
-- `file_requests`/ `file_bytes` describe file-backed DirectStorage operations. `memory_requests`/ `memory_bytes` describe explicit DirectStorage memory-source operations, possibly attributed through a tracked memory origin. They are not interchangeable.
-- `duration_ns` accumulates measured source-operation time. For an operation touching multiple exact buckets, its full duration is associated with each touched bucket. Consumers must not sum these row durations to estimate total wall time or physical-device latency.
-- `totals` summarize the run. Per-range counts are bucket-local, so summing request counts across all ranges can double-count a single multi-bucket operation. Consumers should use the explicit totals for run totals.
+- `format` and `format_version` identify the schema. A consumer must reject unknown format names or unsupported major versions rather than guess.
+- `producer.instrumentation` identifies the collection surface. The current value describes DirectStorage source instrumentation, not arbitrary memory or storage activity.
+- `run` contains context that is measured or declared by the producer. The current exporter does not capture timestamps, title build, workload, cache state, or storage-device details and therefore uses null/unknown values. The host fields describe the 64-bit Windows runtime.
+- `coverage.event_sources` lists the only two observed operation classes: file-backed DirectStorage source operations and explicit DirectStorage memory-source operations. `cpu_loads`, `gpu_shader_loads`, and `ordinary_file_io` remain `not_observed`.
+- `sampling: "unsampled"` means the declared shim event sources are instrumented without intentional sampling. It does not claim every process read or every CPU/GPU memory operation is observed.
+- `range_count` is the number of records in `ranges`. The JSON exporter includes all stored ranges, so `omitted_range_count` is currently zero. It is distinct from collector failures.
+- `dropped_event_count` counts caught collection or provenance-update failures. `ranges_complete` is false if this count is nonzero. A consumer must not treat such a profile as complete for layout optimization.
+- `sources` gives a per-report source ID and a normalized UTF-8 title-relative path when available. `path_scope` is `title_relative`, `outside_title`, or `unknown`. For `outside_title` and `unknown`, `path` is null; host absolute paths are never serialized. `size_bytes` and `sha256` are currently null, so the exporter does not establish a source-file fingerprint.
+- Source IDs are opaque and scoped to one profile. A consumer must resolve and verify each source against the selected local package root. Do not match only by basename; missing fingerprints require an independent identity check before offset mapping.
+
+## Range precision and counters
+
+### `exact`
+
+- `offset_bytes` is the base of a 64 KiB source-file bucket; `bin_size_bytes` is 65536.
+- `file_bytes` and `memory_bytes` are observed bytes attributed to that bucket.
+- `file_requests` and `memory_requests` count requests intersecting that bucket. A request spanning two buckets contributes once to each bucket's request count.
+- Exactness describes one-to-one source provenance, not byte-by-byte cache or CPU/GPU access observation.
+
+### `source_span`
+
+- `offset_bytes` is the known source-span start and `extent_bytes` is the full source extent.
+- This is approximate provenance for transformed/decompressed data. It is not a one-to-one byte mapping and must not be expanded into inferred exact buckets.
+
+### `address_only`
+
+- `source_id` and `offset_bytes` are null; `extent_bytes` describes the observed memory range.
+- The raw process virtual address is never serialized in JSON.
+- These rows cannot map to archive entries and must not affect file-layout priorities.
+
+### Counters and durations
+
+- `file_requests` and `file_bytes` describe file-backed DirectStorage operations; `memory_requests` and `memory_bytes` describe explicit DirectStorage memory-source operations.
+- `totals` are run-level counts and bytes, not the sum of bucket-level request counts. A single request can touch more than one exact bucket.
+- `duration_ns` is measured source-read/copy time inside the DirectStorage worker. The full operation duration is attributed to every touched bucket; do not sum per-range durations to estimate total wall time, device service time, queue latency, or end-to-end request latency.
 
 ## Privacy and transfer policy
 
-A raw profile is local-only by default. It can disclose title-relative paths, build identifiers, workload names, exact offsets, access frequencies, and timing patterns. An `address_only` row must never reveal a process address, even in a local interchange export.
+Profiles are local-only by default. Even with raw process addresses removed, JSON can disclose title-relative paths, exact offsets, access frequencies, and timing patterns. The text report can expose raw process addresses and must not be shared.
 
-A profile intended for transfer must pass a separate sanitization step and policy decision:
-- remove title-relative paths and identifying build/workload labels unless expressly approved;
-- retain opaque source IDs only when they are useful and permitted;
-- remove raw host paths, process addresses, tokens, keys, and signed URLs;
-- do not upload real game files, archives, assets, executable, memory dumps, or decrypted payloads;
-- use encryption only after authorization; encryption does not make restricted data transferable.
+A profile intended for transfer requires a separate policy decision and sanitization step. Remove identifying paths and workload/build metadata unless expressly approved; never include raw host paths, process addresses, tokens, keys, signed URLs, game files, archives, assets, executables, memory dumps, or decrypted payloads. Encryption is a confidentiality control, not authorization to transfer restricted data. Sanitized aggregates and local mapping profiles must be treated as separate artifacts.
 
-Sanitization can make a profile unsuitable for mapping back to a local archive. Keep the local mapping profile and a sanitized shareable aggregate as separate artifacts with different permissions.
+## Mapping to vicerpf
 
-## Mapping a profile to vicerpf
+A future importer must first verify source identity against the local package root. Because the current exporter has null file size and SHA-256, matching a profile source ID to a local archive path alone is insufficient proof of identity.
 
-The consumer must first match each source path to a file in the selected game/package root and verify its size and SHA-256 when available. If source identity is missing or mismatched, mark it unresolved. Do not quietly match by basename.
+For exact ranges, map the half-open interval `[offset_bytes, offset_bytes + bin_size_bytes)` to stored archive entry extents and chunk descriptors. A range may intersect multiple entries/chunks; preserve all intersections and byte counts. Do not attribute a full bucket to one entry when it crosses a boundary. Keep headers, TOC, padding, nested archives, entry payload, and compressed chunks distinct.
 
-For an exact range, map the half-open interval `[offset_bytes, offset_bytes + bin_size_bytes)` to the archive's stored entry extents and chunk descriptors. A range may intersect more than one entry or chunk; preserve all intersections and their byte counts. Do not attribute the entire bucket to one entry when it crosses a boundary. For a source span, preserve the full approximate span and only map it where the entire relationship is defensible. Address-only ranges are not mappable.
+For `source_span`, preserve the full approximate source extent and map only where the relationship is defensible. Ignore `address_only` for archive mapping.
 
-A file offset is not automatically a decoded asset offset. vicerpf must distinguish archive headers, tables, padding, entry data, chunk boundaries, and nested archives. Mapping to an entry is a separate, verifiable step.
+## Future consumers
 
-## Separate load plans from repack plans
+A first `vicerpf profile inspect` should be read-only and report format version, coverage, dropped events, source-match quality, range-to-entry intersections, and unresolved/ambiguous ranges.
 
-A future `vicerpf profile inspect` should be read-only and report profile quality, coverage, source matches, range-to-entry intersections, and unmapped/ambiguous ranges.
+Only after that should a separate opt-in planning command generate a dry-run hot-range/entry layout plan. Any future archive rewrite must preserve table order and logical entry identity, keep the source untouched, write to a distinct output, emit before/after offset manifests, and pass structural plus deep read-back verification. Warm-up may only read selected ranges into the host OS cache; it does not load assets into the game's address space and does not guarantee lower in-game latency.
 
-A future `vicerpf profile plan` may produce an explicit hot-range / entry plan. A separate optional warm-up action may read selected ranges to warm the host OS cache, but this does not load assets into the game's address space or guarantee lower in-game latency. Do not claim it does.
-
-A future profile-guided repack must be an explicit operation with:
-- a complete and source-matched profile;
-- a dry-run layout plan and before/after offset manifest;
-- preservation of archive table order and logical entry identity;
-- an untouched source archive and a distinct output path;
-- structural verification and deep read-back tests;
-- comparative cold/warm benchmarks on each target storage medium.
-
-No profile should automatically trigger prefetch, warm-up, file selection for upload, or archive rewriting. Keep these actions separate and opt-in.
-
-## Current state
-
-- OpenEra currently emits only `access.txt`; it does not yet emit this versioned JSON format.
-- Current `access.txt` is human-readable and prints at most 128 ranges. The current OpenEra feature branch identifies the shown, total, and omitted counts, but the report is still incomplete when more than 128 ranges exist and has no stable machine-readable schema.
-- The DirectStorage collector does not observe arbitrary CPU loads/stores, GPU shader reads, or all ordinary OS file I/O.
-- `vicerpf` currently supports archive read/write and repack operations but has no profile importer or profile-guided layout/warm-up command.
-- This contract must be implemented and validated on synthetic profiles before any real profile is used.
+No profile should automatically trigger file selection for upload, prefetch, warm-up, or archive rewriting.
