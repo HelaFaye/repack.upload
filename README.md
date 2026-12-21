@@ -12,7 +12,7 @@ The current OpenEra and SixEra telemetry feature branches emit a versioned `acce
 
 The companion `access.txt` is a human-readable local report capped at 128 request-ranked ranges. It reports shown/total/omitted counts but remains incomplete above 128 and can contain raw process addresses. Keep both report files local by default: JSON still exposes title-relative paths, offsets, access frequencies, and timing patterns.
 
-This repository currently defines policy and the interchange contract only. There is no profile importer, vicerpf profile command, automatic warm-up, or profile-guided repack yet.
+This repository currently defines policy and the interchange contract only. Draft [vicerpf PR #6](https://github.com/HelaFaye/vicerpf/pull/6) adds a read-only `vicerpf profile inspect` validator on its feature branch; it is not yet merged into vicerpf main or part of a release. The follow-on draft [vicerpf PR #7](https://github.com/HelaFaye/vicerpf/pull/7) hardens range arithmetic and counter validation. Neither PR imports profiles into this repository, opens archives, maps ranges to entries, performs automatic warm-up, or creates a profile-guided repack.
 
 ## Scope boundary
 
