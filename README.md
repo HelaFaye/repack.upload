@@ -8,9 +8,11 @@ Read [AGENTS.md](AGENTS.md) before changing code or policy. The default posture 
 
 ## Access profiles
 
-The draft [access-profile interchange contract](docs/ACCESS-PROFILE-FORMAT.md) defines a versioned, privacy-aware path from runtime access statistics to profile inspection and eventual profile-guided planning. It is a design contract only; there is no importer or vicerpf profile command yet.
+The current OpenEra and SixEra telemetry feature branches emit a versioned `access.json` sidecar using [the v1 access-profile contract](docs/ACCESS-PROFILE-FORMAT.md). It exports every stored range, preserves exact/source-span/address-only precision, records dropped-event metadata, and redacts raw process addresses.
 
-The current OpenEra `access.txt` is not a complete interchange source: it is human-readable, prints at most 128 range rows (with shown/total/omitted counts on the current OpenEra feature branch), and can contain raw process addresses for unattributed memory reads. Keep real reports local. Do not feed this report to an automatic repacker or upload flow.
+The companion `access.txt` is a human-readable local report capped at 128 request-ranked ranges. It reports shown/total/omitted counts but remains incomplete above 128 and can contain raw process addresses. Keep both report files local by default: JSON still exposes title-relative paths, offsets, access frequencies, and timing patterns.
+
+This repository currently defines policy and the interchange contract only. There is no profile importer, vicerpf profile command, automatic warm-up, or profile-guided repack yet.
 
 ## Scope boundary
 
