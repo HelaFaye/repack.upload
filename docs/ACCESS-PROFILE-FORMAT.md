@@ -10,7 +10,7 @@ The runtime also writes `access.txt` for local human inspection. That text view 
 
 ## Version 1 example
 
-All values below are synthetic. This sample illustrates the exact/source-span/address-only record shapes; actual reports omit range kinds that did not occur.
+The `producer.name` value is `OpenEra` or `SixEra`, according to the build; this example uses OpenEra. All values below are synthetic. This sample illustrates the exact/source-span/address-only record shapes; actual reports omit range kinds that did not occur.
 
 ```json
 {
