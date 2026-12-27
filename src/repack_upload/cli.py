@@ -16,6 +16,9 @@ def main(argv=None) -> int:
     broker = sub.add_parser("broker", help="run the local OIDC-authenticated broker")
     broker.add_argument("--config", required=True, help="path to the local broker JSON config")
 
+    keygen = sub.add_parser("keygen", help="create the local broker control-encryption key")
+    keygen.add_argument("--private-key", required=True, help="new private-key file (created mode 0600)")
+
     receive = sub.add_parser("receive", help="request and receive an encrypted CI payload")
     receive.add_argument("--broker-url", default=os.environ.get("REPACK_UPLOAD_BROKER_URL"))
     receive.add_argument("--payload-id", required=True)
@@ -30,6 +33,12 @@ def main(argv=None) -> int:
     if args.command == "broker":
         from .broker_server import run_broker
         run_broker(args.config)
+        return 0
+
+    if args.command == "keygen":
+        from .control_crypto import generate_control_keypair
+        public_key = generate_control_keypair(args.private_key)
+        print(public_key)
         return 0
 
     if not args.broker_url:
