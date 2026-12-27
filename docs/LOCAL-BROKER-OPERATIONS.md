@@ -70,7 +70,7 @@ The OIDC identity policy must remain narrowly bound to this repository, owner, e
 
 ### Pin the workflow SHA
 
-GitHub's OIDC `workflow_sha` claim identifies the commit SHA for the workflow file. The broker requires one or more exact 40-character lowercase values and fails closed on an empty or malformed list. <Cite ref="turn773551search1"/>
+GitHub's OIDC `workflow_sha` claim identifies the commit SHA for the workflow file. The broker requires one or more exact 40-character lowercase values and fails closed on an empty or malformed list. See the [GitHub OIDC claim reference](https://docs.github.com/en/actions/reference/security/oidc).
 
 GitHub requires a `workflow_dispatch` workflow file to exist on the default branch before that event can run. It also creates an Environment automatically when a workflow references a missing Environment, but that automatically created Environment has no protection rules. Configure the `payload-access` Environment and its branch/reviewer protections in Section 6 **before** the first run. See [GitHub workflow_dispatch requirements](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) and [GitHub Environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
 
@@ -164,7 +164,7 @@ Set these as **Environment variables** scoped to `payload-access`, not as secret
 | `REPACK_UPLOAD_MAILBOX_RELAY` | Same WSS mailbox relay used by broker |
 | `REPACK_UPLOAD_TRANSIT_RELAY` | Same TCP Transit relay used by broker |
 
-The private broker key, OIDC token, Wormhole code, per-transfer encryption key, and actual payload files do not belong in GitHub variables, secrets, logs, or workflow artifacts. The workflow requests `id-token: write` only for the receiver job; GitHub documents this permission as the required capability to request an OIDC token, not as repository write access. <Cite ref="turn773551search1"/>
+The private broker key, OIDC token, Wormhole code, per-transfer encryption key, and actual payload files do not belong in GitHub variables, secrets, logs, or workflow artifacts. The workflow requests `id-token: write` only for the receiver job; GitHub documents this permission as the required capability to request an OIDC token, not as repository write access. See the [OIDC workflow permission reference](https://docs.github.com/en/actions/reference/security/oidc).
 
 ## 7. Start the broker and check health
 
