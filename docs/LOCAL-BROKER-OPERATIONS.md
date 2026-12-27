@@ -78,7 +78,7 @@ This means the live-test sequence has a deliberate fail-closed bootstrap merge:
 
 1. Review the PR and require its exact-head push and PR CI to pass.
 2. Before merging, create and protect `payload-access`, but do not add `REPACK_UPLOAD_BROKER_URL` yet. Keep the local example registry unapproved (`approved: false`) and do not start the broker.
-3. Merge the scaffold to `main` only after that review. It is safe to bootstrap because, without the broker URL variable, the workflow exits before invoking the receiver client; no OIDC token is requested and no broker/network transfer is attempted.
+3. Merge the scaffold to `main` only after that review. It is safe to bootstrap because, without the broker URL variable, the workflow exits before invoking the receiver client; no OIDC token is requested and no broker request or payload transfer occurs.
 4. Dispatch the workflow on `main`, approve the Environment job, provide a harmless placeholder payload ID, and copy the SHA printed by **Identify protected workflow revision**. That step prints only `github.workflow_sha`; it does not request or print an OIDC token.
 5. Put that SHA into the local config's `oidc.workflow_shas` list. Run preflight. Only after the key, registry, relay/tunnel, and Environment checks are ready should you add `REPACK_UPLOAD_BROKER_URL` (plus the public key and relay variables) and explicitly approve a payload.
 
