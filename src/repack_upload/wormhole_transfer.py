@@ -152,14 +152,17 @@ def send_payload(
             raise WormholeTransferError("code lease expired while allocating code")
         code = yield w.get_code().addTimeout(remaining, reactor)
         if not ready_future.done():
-            ready_future.set_result(code)
+            try:
+                ready_future.set_result(code)
+            except concurrent.futures.InvalidStateError as exc:
+                raise WormholeTransferError("broker cancelled the transfer before publishing its code") from exc
 
         remaining = code_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("Wormhole code expired before runner connected")
         yield w.get_verifier().addTimeout(remaining, reactor)
 
-        remaining = transfer_expires_at - __import__("time").time()
+        remaining = transfer_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("transfer deadline expired after peer verification")
         if update:
@@ -203,7 +206,7 @@ def send_payload(
             "transit_hints": sender_hints,
         })
 
-        remaining = transfer_expires_at - __import__("time").time()
+        remaining = transfer_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("transfer request expired before receiver accepted")
         response = _decode_control(
@@ -217,7 +220,7 @@ def send_payload(
         ts.add_connection_hints(receiver_hints)
         ts.set_transit_key(w.derive_key(TRANSIT_KEY_PURPOSE, ts.TRANSIT_KEY_LENGTH))
 
-        remaining = transfer_expires_at - __import__("time").time()
+        remaining = transfer_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("transfer request expired before Transit connection")
         pipe = yield ts.connect().addTimeout(remaining, reactor)
@@ -234,7 +237,7 @@ def send_payload(
                 return data
 
             if file_size:
-                remaining = transfer_expires_at - __import__("time").time()
+                remaining = transfer_expires_at - time.time()
                 if remaining <= 0:
                     raise WormholeTransferError("transfer request expired during upload")
                 yield sender.beginFileTransfer(encrypted, pipe, transform=hash_block).addTimeout(
@@ -243,7 +246,7 @@ def send_payload(
 
         if hasher.hexdigest() != manifest["ciphertext_sha256"]:
             raise WormholeTransferError("ciphertext changed during transfer")
-        remaining = transfer_expires_at - __import__("time").time()
+        remaining = transfer_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("transfer request expired waiting for receipt")
         ack = _decode_control(
@@ -337,16 +340,19 @@ def receive_payload(
 
     try:
         w = create(APP_ID, mailbox_relay, reactor)
-        yield w.get_welcome()
+        remaining = code_expires_at - time.time()
+        if remaining <= 0:
+            raise WormholeTransferError("Wormhole code lease expired before receiver setup")
+        yield w.get_welcome().addTimeout(remaining, reactor)
         w.set_code(code)
         yield w.get_code()
-        remaining = transfer_expires_at - __import__("time").time()
+        remaining = code_expires_at - time.time()
         if remaining <= 0:
-            raise WormholeTransferError("transfer request expired before peer connected")
+            raise WormholeTransferError("Wormhole code lease expired before peer verification")
         yield w.get_verifier().addTimeout(remaining, reactor)
         payload_key = derive_payload_key(w, transfer_id)
 
-        remaining = transfer_expires_at - __import__("time").time()
+        remaining = transfer_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("transfer request expired before offer")
         offer = _decode_control((yield w.get_message().addTimeout(remaining, reactor)))
@@ -366,7 +372,7 @@ def receive_payload(
         tr.set_transit_key(w.derive_key(TRANSIT_KEY_PURPOSE, tr.TRANSIT_KEY_LENGTH))
         _send(w, {"type": "accept", "transit_hints": receiver_hints})
 
-        remaining = transfer_expires_at - __import__("time").time()
+        remaining = transfer_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("transfer request expired before Transit connection")
         pipe = yield tr.connect().addTimeout(remaining, reactor)
@@ -376,7 +382,7 @@ def receive_payload(
         ciphertext_hash = hashlib.sha256()
         with os.fdopen(cipher_fd, "wb", closefd=True) as encrypted:
             cipher_fd = -1
-            remaining = transfer_expires_at - __import__("time").time()
+            remaining = transfer_expires_at - time.time()
             if remaining <= 0:
                 raise WormholeTransferError("transfer request expired during download")
             received = yield pipe.writeToFile(
