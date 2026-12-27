@@ -196,6 +196,7 @@ def encrypt_file(
     source_fd, initial_stat = _open_regular_source(source_path)
     destination = os.fspath(ciphertext_path)
     output_fd = None
+    output_created = False
     try:
         with os.fdopen(source_fd, "rb", closefd=True) as source:
             plaintext_sha256, plaintext_size = _hash_and_count(source)
@@ -225,6 +226,7 @@ def encrypt_file(
             header_digest = hashlib.sha256(header_bytes).digest()
 
             output_fd, destination = _exclusive_output(ciphertext_path)
+            output_created = True
             ciphertext_hash = hashlib.sha256()
             ciphertext_size = 0
             second_plaintext_hash = hashlib.sha256()
@@ -278,10 +280,11 @@ def encrypt_file(
     except Exception:
         if output_fd is not None:
             os.close(output_fd)
-        try:
-            os.unlink(destination)
-        except FileNotFoundError:
-            pass
+        if output_created:
+            try:
+                os.unlink(destination)
+            except FileNotFoundError:
+                pass
         raise
 
 
@@ -361,6 +364,7 @@ def decrypt_file(
         source_flags |= os.O_NOFOLLOW
     source_fd = os.open(ciphertext_source, source_flags)
     output_fd = None
+    output_created = False
     destination = os.fspath(plaintext_path)
     try:
         opened = os.fstat(source_fd)
@@ -371,6 +375,7 @@ def decrypt_file(
             raise PayloadCryptoError("ciphertext source changed while it was opened")
 
         output_fd, destination = _exclusive_output(plaintext_path)
+        output_created = True
         aead = ChaCha20Poly1305(key)
         header_bytes = _canonical_json(header)
         if len(header_bytes) > MAX_MANIFEST_BYTES:
@@ -455,8 +460,9 @@ def decrypt_file(
             os.close(output_fd)
         if source_fd >= 0:
             os.close(source_fd)
-        try:
-            os.unlink(destination)
-        except FileNotFoundError:
-            pass
+        if output_created:
+            try:
+                os.unlink(destination)
+            except FileNotFoundError:
+                pass
         raise
