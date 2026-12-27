@@ -63,11 +63,21 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
     # descriptor. O_NOFOLLOW on every component closes the parent-symlink
     # race left by checking path strings before a normal open().
     if os.name == "posix" and os.open in getattr(os, "supports_dir_fd", set()) and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
-        root_fd = os.open(root, directory_flags)
+        try:
+            root_fd = os.open(root, directory_flags)
+        except OSError as exc:
+            if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                raise BundleError("source_root must be a real directory, not a symlink") from exc
+            raise
         current_fd = root_fd
         try:
             for part in candidate.parts[:-1]:
-                next_fd = os.open(part, directory_flags, dir_fd=current_fd)
+                try:
+                    next_fd = os.open(part, directory_flags, dir_fd=current_fd)
+                except OSError as exc:
+                    if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                        raise BundleError(f"symlinks are not permitted in source path: {relative}") from exc
+                    raise
                 if current_fd != root_fd:
                     os.close(current_fd)
                 current_fd = next_fd
