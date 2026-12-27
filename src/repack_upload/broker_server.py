@@ -7,6 +7,8 @@ import json
 import logging
 import os
 import re
+import sqlite3
+import stat
 import threading
 import time
 import uuid
@@ -40,6 +42,7 @@ class BrokerSettings:
     registry_path: Path
     staging_directory: Path
     control_private_key_path: Path
+    state_path: Path
     mailbox_relay: str
     transit_relay: str
     lease_ttl_seconds: int
@@ -82,8 +85,9 @@ class BrokerSettings:
             registry_path = Path(raw["registry_path"])
             staging_directory = Path(raw["staging_directory"])
             control_private_key_path = Path(raw["control_private_key_path"])
-            if not registry_path.is_absolute() or not staging_directory.is_absolute() or not control_private_key_path.is_absolute():
-                raise ValueError("registry_path, staging_directory, and control_private_key_path must be absolute")
+            state_path = Path(raw["state_path"])
+            if not registry_path.is_absolute() or not staging_directory.is_absolute() or not control_private_key_path.is_absolute() or not state_path.is_absolute():
+                raise ValueError("registry_path, staging_directory, control_private_key_path, and state_path must be absolute")
         except (KeyError, TypeError, ValueError) as exc:
             raise BrokerError(f"invalid broker configuration: {exc}") from exc
         return cls(
@@ -92,6 +96,7 @@ class BrokerSettings:
             registry_path=registry_path,
             staging_directory=staging_directory,
             control_private_key_path=control_private_key_path,
+            state_path=state_path,
             mailbox_relay=mailbox_relay,
             transit_relay=transit_relay,
             lease_ttl_seconds=ttl,
@@ -111,30 +116,56 @@ class LocalBroker:
         self._server: ThreadingHTTPServer | None = None
         self._server_thread: threading.Thread | None = None
 
-    @staticmethod
-    def _request_key(payload_id: str, claims: dict) -> tuple[str, str, str, str]:
-        return (
-            str(claims["repository_id"]),
-            str(claims["run_id"]),
-            str(claims["run_attempt"]),
-            payload_id,
-        )
+    def _record_request(self, request_id: str, payload_id: str, claims: dict):
+        path = self.settings.state_path
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.exists() and (path.is_symlink() or not path.is_file()):
+            raise BrokerError("broker state path must be a regular file")
+        with sqlite3.connect(path, timeout=10) as db:
+            db.execute("PRAGMA busy_timeout=10000")
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS transfer_requests (
+                    request_id TEXT PRIMARY KEY,
+                    repository_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    run_attempt TEXT NOT NULL,
+                    payload_id TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    UNIQUE(repository_id, run_id, run_attempt)
+                )
+                """
+            )
+            db.execute("DELETE FROM transfer_requests WHERE created_at < ?", (time.time() - 30 * 86400,))
+            try:
+                db.execute(
+                    "INSERT INTO transfer_requests "
+                    "(request_id, repository_id, run_id, run_attempt, payload_id, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        request_id,
+                        str(claims["repository_id"]),
+                        str(claims["run_id"]),
+                        str(claims["run_attempt"]),
+                        payload_id,
+                        time.time(),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise BrokerError("this workflow run attempt has already requested a payload") from exc
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            _LOG.warning("could not apply restrictive permissions to broker state database")
 
     def begin_transfer(self, payload_id: str, request_id: str, claims: dict) -> dict:
         if not _REQUEST_ID_RE.fullmatch(request_id or ""):
             raise BrokerError("request_id must be a 128-bit lowercase hexadecimal value")
         spec = self.registry.authorize(payload_id, claims)
-        key = self._request_key(payload_id, claims)
-
         with self._lock:
             if self._active is not None:
                 raise BrokerError("another payload transfer is already active")
-            if key in self._seen_requests or request_id in self._seen_request_ids:
-                raise BrokerError("this workflow run has already requested a transfer")
-            if len(self._seen_requests) >= 10_000:
-                raise BrokerError("local replay cache is full; restart the broker during maintenance")
-            self._seen_requests.add(key)
-            self._seen_request_ids.add(request_id)
+            self._record_request(request_id, payload_id, claims)
             active = {
                 "request_id": request_id,
                 "payload_id": payload_id,
@@ -162,7 +193,8 @@ class LocalBroker:
             self._finish(active, "staging_failed")
             raise
 
-        expires_at = time.time() + self.settings.lease_ttl_seconds
+        effective_ttl = min(self.settings.lease_ttl_seconds, spec.retention_seconds)
+        expires_at = time.time() + effective_ttl
         code_future: concurrent.futures.Future = concurrent.futures.Future()
 
         def update(status: str):
@@ -213,7 +245,7 @@ class LocalBroker:
             "payload_id": payload_id,
             "code": code,
             "expires_at": int(expires_at),
-            "max_ciphertext_bytes": spec.max_total_bytes + 64 * 1024 * 1024,
+            "max_ciphertext_bytes": min(spec.max_total_bytes + 64 * 1024 * 1024, MAX_CIPHERTEXT_BYTES),
         }
 
     def _finish(self, active: dict, status: str):
