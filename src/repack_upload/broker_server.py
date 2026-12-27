@@ -71,7 +71,7 @@ class BrokerSettings:
             if isinstance(ttl, bool) or not isinstance(ttl, int) or not 60 <= ttl <= 900:
                 raise ValueError("lease_ttl_seconds must be between 60 and 900")
             host = raw.get("bind_host", "127.0.0.1")
-            if host not in {"127.0.0.1", "::1", "localhost"}:
+            if host not in {"127.0.0.1", "localhost"}:
                 raise ValueError("the broker must bind to loopback; expose it through an HTTPS tunnel")
             port = raw.get("bind_port", 8765)
             if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
@@ -112,7 +112,6 @@ class LocalBroker:
         self.registry = registry or PayloadRegistry(settings.registry_path)
         self._lock = threading.Lock()
         self._active: dict[str, Any] | None = None
-        self._seen_requests: set[tuple[str, str, str, str]] = set()\n        self._seen_request_ids: set[str] = set()
         self._server: ThreadingHTTPServer | None = None
         self._server_thread: threading.Thread | None = None
 
@@ -342,11 +341,11 @@ class LocalBroker:
                     result = broker.begin_transfer(request["payload_id"], request["request_id"], claims)
                     encrypted_code = seal_response_code(request["runner_public_key"], result.pop("code"))
                     result["code_envelope"] = encrypted_code
-                except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
-                    self._respond(400, {"error": "invalid_request"})
-                    return
                 except ControlEnvelopeError:
                     self._respond(400, {"error": "invalid_encrypted_request"})
+                    return
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
+                    self._respond(400, {"error": "invalid_request"})
                     return
                 except RegistryError:
                     self._respond(403, {"error": "payload_not_authorized"})
