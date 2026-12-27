@@ -102,34 +102,34 @@ class LocalBroker:
         self.registry = registry or PayloadRegistry(settings.registry_path)
         self._lock = threading.Lock()
         self._active: dict[str, Any] | None = None
-        self._seen_requests: set[tuple[str, str, str, str]] = set()
+        self._seen_requests: set[tuple[str, str, str, str]] = set()\n        self._seen_request_ids: set[str] = set()
         self._server: ThreadingHTTPServer | None = None
         self._server_thread: threading.Thread | None = None
 
     @staticmethod
-    def _request_key(request_id: str, claims: dict) -> tuple[str, str, str, str]:
+    def _request_key(payload_id: str, claims: dict) -> tuple[str, str, str, str]:
         return (
-            request_id,
             str(claims["repository_id"]),
             str(claims["run_id"]),
             str(claims["run_attempt"]),
+            payload_id,
         )
 
     def begin_transfer(self, payload_id: str, request_id: str, claims: dict) -> dict:
         if not _REQUEST_ID_RE.fullmatch(request_id or ""):
             raise BrokerError("request_id must be a 128-bit lowercase hexadecimal value")
         spec = self.registry.authorize(payload_id, claims)
-        key = self._request_key(request_id, claims)
+        key = self._request_key(payload_id, claims)
 
         with self._lock:
             if self._active is not None:
                 raise BrokerError("another payload transfer is already active")
-            if key in self._seen_requests:
+            if key in self._seen_requests or request_id in self._seen_request_ids:
                 raise BrokerError("this workflow run has already requested a transfer")
+            if len(self._seen_requests) >= 10_000:
+                raise BrokerError("local replay cache is full; restart the broker during maintenance")
             self._seen_requests.add(key)
-            if len(self._seen_requests) > 10_000:
-                self._seen_requests.clear()
-                self._seen_requests.add(key)
+            self._seen_request_ids.add(request_id)
             active = {
                 "request_id": request_id,
                 "payload_id": payload_id,
@@ -176,6 +176,7 @@ class LocalBroker:
                 expires_at=expires_at,
                 update=update,
             )
+            active["deferred"] = d
             d.addCallbacks(
                 lambda result: self._transfer_done(active, bundle.path, result),
                 lambda failure: self._transfer_failed(active, bundle.path, failure),
@@ -185,10 +186,14 @@ class LocalBroker:
         try:
             code = code_future.result(timeout=min(30, self.settings.lease_ttl_seconds))
         except concurrent.futures.TimeoutError as exc:
-            self._transfer_failed(active, bundle.path, exc)
+            code_future.cancel()
+            def cancel_source():
+                pending = active.get("deferred")
+                if pending is not None and not pending.called:
+                    pending.cancel()
+            reactor.callFromThread(cancel_source)
             raise BrokerError("Magic Wormhole could not allocate a transfer code") from exc
         except Exception as exc:
-            self._transfer_failed(active, bundle.path, exc)
             raise BrokerError("Magic Wormhole could not start the transfer") from exc
 
         if not isinstance(code, str) or len(code.split("-")) < 9:
