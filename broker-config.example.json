@@ -2,6 +2,7 @@
   "bind_host": "127.0.0.1",
   "bind_port": 8765,
   "control_private_key_path": "/etc/repack-upload/broker-control.key",
+  "state_path": "/var/lib/repack-upload/broker-state.sqlite3",
   "registry_path": "/etc/repack-upload/payload-registry.json",
   "staging_directory": "/var/tmp/repack-upload",
   "mailbox_relay": "wss://relay.magic-wormhole.io/v1",
