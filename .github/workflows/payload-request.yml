@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: repack-upload-protected-payload
@@ -19,6 +18,9 @@ concurrency:
 jobs:
   receive-payload:
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 130
     environment: payload-access
