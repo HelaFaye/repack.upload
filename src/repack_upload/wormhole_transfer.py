@@ -142,13 +142,19 @@ def send_payload(
 
     try:
         w = create(APP_ID, mailbox_relay, reactor)
-        yield w.get_welcome()
+        remaining = code_expires_at - time.time()
+        if remaining <= 0:
+            raise WormholeTransferError("code lease expired before mailbox setup")
+        yield w.get_welcome().addTimeout(remaining, reactor)
         w.allocate_code(CODE_WORDS)
-        code = yield w.get_code()
+        remaining = code_expires_at - time.time()
+        if remaining <= 0:
+            raise WormholeTransferError("code lease expired while allocating code")
+        code = yield w.get_code().addTimeout(remaining, reactor)
         if not ready_future.done():
             ready_future.set_result(code)
 
-        remaining = code_expires_at - __import__("time").time()
+        remaining = code_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("Wormhole code expired before runner connected")
         yield w.get_verifier().addTimeout(remaining, reactor)
@@ -185,7 +191,10 @@ def send_payload(
         ciphertext_created = True
 
         ts = TransitSender(transit_relay, reactor=reactor)
-        sender_hints = yield ts.get_connection_hints()
+        remaining = transfer_expires_at - time.time()
+        if remaining <= 0:
+            raise WormholeTransferError("transfer deadline expired before Transit hints")
+        sender_hints = yield ts.get_connection_hints().addTimeout(remaining, reactor)
         _send(w, {
             "type": "offer",
             "payload_id": payload_id,
@@ -304,7 +313,8 @@ def receive_payload(
     output_directory: str | Path,
     mailbox_relay: str,
     transit_relay: str,
-    expires_at: float,
+    code_expires_at: float,
+    transfer_expires_at: float,
     max_ciphertext_bytes: int = MAX_CIPHERTEXT_BYTES,
     update=None,
 ):
@@ -349,7 +359,10 @@ def receive_payload(
 
         tr = TransitReceiver(transit_relay, reactor=reactor)
         tr.add_connection_hints(offer["transit_hints"])
-        receiver_hints = yield tr.get_connection_hints()
+        remaining = transfer_expires_at - time.time()
+        if remaining <= 0:
+            raise WormholeTransferError("transfer deadline expired before receiver Transit hints")
+        receiver_hints = yield tr.get_connection_hints().addTimeout(remaining, reactor)
         tr.set_transit_key(w.derive_key(TRANSIT_KEY_PURPOSE, tr.TRANSIT_KEY_LENGTH))
         _send(w, {"type": "accept", "transit_hints": receiver_hints})
 
