@@ -235,7 +235,10 @@ def send_payload(
         }
     except Exception as exc:
         if not ready_future.done():
-            ready_future.set_exception(exc)
+            try:
+                ready_future.set_exception(exc)
+            except concurrent.futures.InvalidStateError:
+                pass
         if update:
             update("failed")
         raise
