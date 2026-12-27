@@ -19,6 +19,11 @@ def main(argv=None) -> int:
     keygen = sub.add_parser("keygen", help="create the local broker control-encryption key")
     keygen.add_argument("--private-key", required=True, help="new private-key file (created mode 0600)")
 
+    preflight = sub.add_parser("preflight", help="validate local broker configuration without starting transfers")
+    preflight.add_argument("--config", required=True, help="path to the local broker JSON config")
+    preflight.add_argument("--payload-id", help="validate one registered payload; otherwise inspect approved entries")
+    preflight.add_argument("--check-tunnel", action="store_true", help="also make an HTTPS GET to the configured tunnel /healthz endpoint")
+
     receive = sub.add_parser("receive", help="request and receive an encrypted CI payload")
     receive.add_argument("--broker-url", default=os.environ.get("REPACK_UPLOAD_BROKER_URL"))
     receive.add_argument("--payload-id", required=True)
@@ -40,6 +45,17 @@ def main(argv=None) -> int:
         public_key = generate_control_keypair(args.private_key)
         print(public_key)
         return 0
+
+    if args.command == "preflight":
+        from .preflight import run_preflight
+        checks = run_preflight(
+            args.config,
+            payload_id=args.payload_id,
+            check_tunnel=args.check_tunnel,
+        )
+        for check in checks:
+            print(f"{check.status:4} {check.name}: {check.detail}")
+        return 1 if any(check.status == "FAIL" for check in checks) else 0
 
     if not args.broker_url:
         parser.error("--broker-url or REPACK_UPLOAD_BROKER_URL is required")
