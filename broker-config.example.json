@@ -9,6 +9,11 @@
   "transit_relay": "tcp:transit.magic-wormhole.io:4001",
   "lease_ttl_seconds": 300,
   "transfer_timeout_seconds": 3600,
+  "tunnel": {
+    "public_url": "https://repack-upload.example.com",
+    "command": [],
+    "startup_timeout_seconds": 60
+  },
   "oidc": {
     "audience": "repack-upload-broker",
     "repository_id": "1506074248",
