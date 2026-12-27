@@ -74,6 +74,30 @@ def test_bundle_rejects_archive_path_traversal(tmp_path):
     assert not output.exists()
 
 
+
+
+def test_bundle_rejects_hard_link_source(tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    source = root / "one.bin"
+    source.write_bytes(b"payload")
+    linked = root / "linked.bin"
+    try:
+        os.link(source, linked)
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links are unavailable")
+    output = tmp_path / "bundle.zip"
+
+    with pytest.raises(BundleError, match="hard-linked"):
+        build_bundle(
+            root,
+            [BundleFile("one.bin", "one.bin")],
+            output,
+            payload_id="payload-test",
+            transfer_id="a" * 32,
+        )
+    assert not output.exists()
+
 def test_bundle_rejects_symlink_source(tmp_path):
     root = tmp_path / "source"
     root.mkdir()

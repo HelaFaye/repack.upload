@@ -21,5 +21,5 @@ jobs:
           cache: pip
       - name: Install package and tests
         run: python -m pip install -e ".[test]"
-      - name: Run payload crypto tests
+      - name: Run unit and security tests
         run: python -m pytest -q

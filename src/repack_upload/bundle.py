@@ -91,6 +91,9 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
             if not stat.S_ISREG(opened.st_mode):
                 os.close(fd)
                 raise BundleError(f"source must be a regular file: {relative}")
+            if getattr(opened, "st_nlink", 1) > 1:
+                os.close(fd)
+                raise BundleError(f"hard-linked source files are not permitted: {relative}")
             return fd, opened
         finally:
             # Keep the returned file descriptor open; directory descriptors
@@ -117,6 +120,9 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
     if not stat.S_ISREG(opened.st_mode) or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
         os.close(fd)
         raise BundleError(f"source changed while opening: {relative}")
+    if getattr(opened, "st_nlink", 1) > 1:
+        os.close(fd)
+        raise BundleError(f"hard-linked source files are not permitted: {relative}")
     return fd, opened
 
 
@@ -133,8 +139,8 @@ def build_bundle(
     """Create an exclusive ZIP bundle from explicitly registered files.
 
     The registry supplies source paths and archive names. No request-supplied
-    path is ever opened. Each source is checked for symlinks and races; optional
-    configured SHA-256 values are enforced while streaming into the ZIP.
+    path is ever opened. Each source is checked for symlinks, hard links, and
+    races; optional configured SHA-256 values are enforced while streaming.
     """
     root = Path(source_root)
     items = tuple(files)
@@ -205,6 +211,7 @@ def build_bundle(
                         or before.st_size != after.st_size
                         or before.st_mtime_ns != after.st_mtime_ns
                         or before.st_ctime_ns != after.st_ctime_ns
+                        or getattr(before, "st_nlink", 1) != getattr(after, "st_nlink", 1)
                         or file_size != before.st_size
                     ):
                         raise BundleError(f"source changed while bundling: {archive_path}")

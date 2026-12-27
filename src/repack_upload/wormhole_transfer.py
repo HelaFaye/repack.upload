@@ -417,7 +417,6 @@ def receive_payload(
         # Publish atomically without overwriting a previous transfer.
         os.link(plain_partial, final_path)
         final_created = True
-        plaintext_published = True
         plain_partial.unlink()
 
         yield pipe.send_record(_encode_control({
