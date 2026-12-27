@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import time
@@ -72,7 +73,7 @@ def request_transfer(
         "payload_id": payload_id,
         "request_id": uuid.uuid4().hex,
         "oidc_token": token,
-        "runner_public_key": __import__("base64").b64encode(
+        "runner_public_key": base64.b64encode(
             bytes(runner_private_key.public_key)
         ).decode("ascii"),
     })
@@ -99,7 +100,10 @@ def request_transfer(
     except Exception as exc:
         raise RunnerError("could not contact the local payload broker") from exc
 
-    required = {"transfer_id", "payload_id", "code_envelope", "expires_at", "max_ciphertext_bytes"}
+    required = {
+        "transfer_id", "payload_id", "code_envelope",
+        "expires_at", "transfer_expires_at", "max_ciphertext_bytes",
+    }
     if not isinstance(data, dict) or not required.issubset(data):
         raise RunnerError("broker returned an incomplete transfer response")
     if data["payload_id"] != payload_id:
@@ -112,10 +116,14 @@ def request_transfer(
     except ControlEnvelopeError as exc:
         raise RunnerError("could not decrypt the broker's one-time response") from exc
     data["code"] = code
-    if isinstance(data["expires_at"], bool) or not isinstance(data["expires_at"], int):
-        raise RunnerError("broker returned an invalid transfer expiry")
-    if data["expires_at"] <= int(time.time()):
-        raise RunnerError("broker returned an expired transfer")
+    for expiry_field in ("expires_at", "transfer_expires_at"):
+        expiry = data[expiry_field]
+        if isinstance(expiry, bool) or not isinstance(expiry, int):
+            raise RunnerError("broker returned an invalid transfer expiry")
+        if expiry <= int(time.time()):
+            raise RunnerError("broker returned an expired transfer")
+    if data["transfer_expires_at"] < data["expires_at"]:
+        raise RunnerError("broker returned an invalid deadline ordering")
     max_ciphertext = data["max_ciphertext_bytes"]
     if isinstance(max_ciphertext, bool) or not isinstance(max_ciphertext, int) or max_ciphertext <= 0:
         raise RunnerError("broker returned an invalid payload size limit")
@@ -150,7 +158,8 @@ def receive_from_broker(
             output_directory=output_directory,
             mailbox_relay=mailbox_relay,
             transit_relay=transit_relay,
-            expires_at=float(request["expires_at"]),
+            code_expires_at=float(request["expires_at"]),
+            transfer_expires_at=float(request["transfer_expires_at"]),
             max_ciphertext_bytes=request["max_ciphertext_bytes"],
         )
 
