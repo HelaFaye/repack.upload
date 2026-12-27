@@ -17,6 +17,10 @@ class ControlEnvelopeError(ValueError):
 
 
 MAX_ENVELOPE_BYTES = 32 * 1024
+_RESPONSE_FIELDS = {
+    "transfer_id", "payload_id", "code", "expires_at",
+    "transfer_expires_at", "max_ciphertext_bytes",
+}
 
 
 def _decode_key(value: str, expected_length: int, label: str) -> bytes:
@@ -111,6 +115,42 @@ def open_request(private_key: PrivateKey, encrypted_request: str) -> dict:
     if not isinstance(request["oidc_token"], str) or len(request["oidc_token"]) > MAX_ENVELOPE_BYTES:
         raise ControlEnvelopeError("encrypted broker request has an invalid OIDC token")
     return request
+
+
+def seal_response(runner_public_key: str, response: dict) -> str:
+    """Seal the complete broker response so public control URLs reveal no metadata."""
+    try:
+        if not isinstance(response, dict) or set(response) != _RESPONSE_FIELDS:
+            raise ControlEnvelopeError("broker response has an invalid schema")
+        public_key = PublicKey(_decode_key(runner_public_key, PublicKey.SIZE, "runner public key"))
+        plaintext = json.dumps(response, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        if len(plaintext) > MAX_ENVELOPE_BYTES:
+            raise ControlEnvelopeError("broker response is too large")
+        encrypted = SealedBox(public_key).encrypt(plaintext)
+        return base64.b64encode(encrypted).decode("ascii")
+    except ControlEnvelopeError:
+        raise
+    except Exception as exc:
+        raise ControlEnvelopeError("could not encrypt broker response") from exc
+
+
+def open_response(runner_private_key: PrivateKey, encrypted_response: str) -> dict:
+    """Authenticate and decode a sealed broker response."""
+    try:
+        ciphertext = base64.b64decode(encrypted_response, validate=True)
+        if not ciphertext or len(ciphertext) > MAX_ENVELOPE_BYTES + 64:
+            raise ControlEnvelopeError("encrypted broker response is too large or empty")
+        plaintext = SealedBox(runner_private_key).decrypt(ciphertext)
+        response = json.loads(plaintext.decode("utf-8"))
+    except ControlEnvelopeError:
+        raise
+    except Exception as exc:
+        raise ControlEnvelopeError("could not authenticate encrypted broker response") from exc
+    if not isinstance(response, dict) or set(response) != _RESPONSE_FIELDS:
+        raise ControlEnvelopeError("encrypted broker response has an invalid schema")
+    if not isinstance(response.get("code"), str):
+        raise ControlEnvelopeError("encrypted broker response has no Wormhole code")
+    return response
 
 
 def seal_response_code(runner_public_key: str, code: str) -> str:

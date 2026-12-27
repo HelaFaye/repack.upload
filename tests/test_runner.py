@@ -7,7 +7,7 @@ import time
 from nacl.public import PrivateKey
 
 import repack_upload.runner as runner
-from repack_upload.control_crypto import open_request, seal_response_code
+from repack_upload.control_crypto import open_request, seal_response
 
 
 CODE = "123-aardvark-adviser-absurd-adult-amulet-artist-aztec-baboon"
@@ -46,12 +46,13 @@ def test_request_transfer_uses_sealed_control_and_opens_one_time_code(monkeypatc
         response = {
             "transfer_id": "a" * 32,
             "payload_id": "fixture-a",
-            "code_envelope": seal_response_code(opened["runner_public_key"], CODE),
+            "code": CODE,
             "expires_at": now + 300,
             "transfer_expires_at": now + 1800,
             "max_ciphertext_bytes": 1024 * 1024,
         }
-        return _Response(json.dumps(response).encode("utf-8"))
+        encrypted = seal_response(opened["runner_public_key"], response)
+        return _Response(json.dumps({"encrypted_response": encrypted}).encode("utf-8"))
 
     monkeypatch.setattr(runner.urllib.request, "urlopen", fake_urlopen)
 

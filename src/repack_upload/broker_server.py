@@ -21,7 +21,7 @@ from typing import Any
 
 from twisted.internet import reactor
 
-from .control_crypto import ControlEnvelopeError, load_control_private_key, open_request, seal_response_code
+from .control_crypto import ControlEnvelopeError, load_control_private_key, open_request, seal_response
 from .github_oidc import GitHubOIDCValidator, OIDCPolicy
 from .registry import PayloadRegistry, RegistryError
 from .wormhole_transfer import MAX_CIPHERTEXT_BYTES, send_payload
@@ -458,8 +458,8 @@ class LocalBroker:
                     request = open_request(broker.control_private_key, body["encrypted_request"])
                     claims = broker.validator.validate(request["oidc_token"])
                     result = broker.begin_transfer(request["payload_id"], request["request_id"], claims)
-                    encrypted_code = seal_response_code(request["runner_public_key"], result.pop("code"))
-                    result["code_envelope"] = encrypted_code
+                    encrypted_response = seal_response(request["runner_public_key"], result)
+                    result = {"encrypted_response": encrypted_response}
                 except ControlEnvelopeError:
                     self._respond(400, {"error": "invalid_encrypted_request"})
                     return

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from nacl.public import PrivateKey
 
-from .control_crypto import ControlEnvelopeError, open_response_code, seal_request
+from .control_crypto import ControlEnvelopeError, open_response, seal_request
 
 
 class RunnerError(RuntimeError):
@@ -103,22 +103,28 @@ def request_transfer(
     except Exception as exc:
         raise RunnerError("could not contact the local payload broker") from exc
 
+    if not isinstance(data, dict) or set(data) != {"encrypted_response"}:
+        raise RunnerError("broker returned an incomplete encrypted transfer response")
+    if not isinstance(data["encrypted_response"], str):
+        raise RunnerError("broker returned an invalid encrypted response")
+    try:
+        data = open_response(runner_private_key, data["encrypted_response"])
+    except ControlEnvelopeError as exc:
+        raise RunnerError("could not decrypt the broker's one-time response") from exc
     required = {
-        "transfer_id", "payload_id", "code_envelope",
+        "transfer_id", "payload_id", "code",
         "expires_at", "transfer_expires_at", "max_ciphertext_bytes",
     }
-    if not isinstance(data, dict) or not required.issubset(data):
-        raise RunnerError("broker returned an incomplete transfer response")
+    if not isinstance(data, dict) or set(data) != required:
+        raise RunnerError("broker returned an invalid decrypted transfer response")
     if data["payload_id"] != payload_id:
         raise RunnerError("broker response payload ID mismatch")
     transfer_id = data["transfer_id"]
     if not isinstance(transfer_id, str) or len(transfer_id) != 32:
         raise RunnerError("broker returned an invalid transfer ID")
-    try:
-        code = open_response_code(runner_private_key, data["code_envelope"])
-    except ControlEnvelopeError as exc:
-        raise RunnerError("could not decrypt the broker's one-time response") from exc
-    data["code"] = code
+    code = data["code"]
+    if not isinstance(code, str) or len(code.split("-")) < 9:
+        raise RunnerError("broker returned an invalid one-time Wormhole code")
     for expiry_field in ("expires_at", "transfer_expires_at"):
         expiry = data[expiry_field]
         if isinstance(expiry, bool) or not isinstance(expiry, int):

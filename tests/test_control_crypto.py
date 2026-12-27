@@ -12,8 +12,10 @@ from repack_upload.control_crypto import (
     generate_control_keypair,
     load_control_private_key,
     open_request,
+    open_response,
     open_response_code,
     seal_request,
+    seal_response,
     seal_response_code,
 )
 
@@ -92,3 +94,29 @@ def test_private_key_loader_rejects_symlink(tmp_path):
         pytest.skip("symlinks are unavailable")
     with pytest.raises(ControlEnvelopeError, match="symlink"):
         load_control_private_key(symlink)
+
+
+
+def test_complete_broker_response_hides_code_and_policy_metadata(tmp_path):
+    generate_control_keypair(tmp_path / "broker-response.key")
+    runner_private = PrivateKey.generate()
+    response = {
+        "transfer_id": "a" * 32,
+        "payload_id": "private-fixture-name",
+        "code": "123-aardvark-adviser-absurd-adult-amulet-artist-aztec-baboon",
+        "expires_at": 1900000000,
+        "transfer_expires_at": 1900003600,
+        "max_ciphertext_bytes": 1024 * 1024,
+    }
+    encrypted = seal_response(
+        base64.b64encode(bytes(runner_private.public_key)).decode("ascii"),
+        response,
+    )
+
+    assert response["payload_id"] not in encrypted
+    assert response["code"] not in encrypted
+    assert open_response(runner_private, encrypted) == response
+
+    other_runner = PrivateKey.generate()
+    with pytest.raises(ControlEnvelopeError, match="authenticate"):
+        open_response(other_runner, encrypted)
