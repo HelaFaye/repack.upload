@@ -20,7 +20,7 @@ jobs:
   receive-payload:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 130
     environment: payload-access
     steps:
       - name: Check out protected workflow revision
