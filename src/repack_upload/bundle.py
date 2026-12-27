@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -70,7 +71,12 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
                 if current_fd != root_fd:
                     os.close(current_fd)
                 current_fd = next_fd
-            fd = os.open(candidate.parts[-1], nofollow, dir_fd=current_fd)
+            try:
+                fd = os.open(candidate.parts[-1], nofollow, dir_fd=current_fd)
+            except OSError as exc:
+                if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                    raise BundleError(f"symlinks are not permitted in source path: {relative}") from exc
+                raise
             opened = os.fstat(fd)
             if not stat.S_ISREG(opened.st_mode):
                 os.close(fd)
