@@ -60,12 +60,24 @@ def request_transfer(
     broker_url: str,
     payload_id: str,
     audience: str = "repack-upload-broker",
+    broker_public_key: str | None = None,
 ) -> dict:
     broker_url = _validate_broker_url(broker_url)
     token = _actions_oidc_token(audience)
-    body = json.dumps({
+    broker_public_key = broker_public_key or os.environ.get("REPACK_UPLOAD_BROKER_PUBLIC_KEY")
+    if not broker_public_key:
+        raise RunnerError("REPACK_UPLOAD_BROKER_PUBLIC_KEY is not configured")
+    runner_private_key = PrivateKey.generate()
+    encrypted_request = seal_request(broker_public_key, {
         "payload_id": payload_id,
         "request_id": uuid.uuid4().hex,
+        "oidc_token": token,
+        "runner_public_key": __import__("base64").b64encode(
+            bytes(runner_private_key.public_key)
+        ).decode("ascii"),
+    })
+    body = json.dumps({
+        "encrypted_request": encrypted_request,
     }, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(
         broker_url + "/v1/transfers",
@@ -87,17 +99,19 @@ def request_transfer(
     except Exception as exc:
         raise RunnerError("could not contact the local payload broker") from exc
 
-    required = {"transfer_id", "payload_id", "code", "expires_at", "max_ciphertext_bytes"}
+    required = {"transfer_id", "payload_id", "code_envelope", "expires_at", "max_ciphertext_bytes"}
     if not isinstance(data, dict) or not required.issubset(data):
         raise RunnerError("broker returned an incomplete transfer response")
     if data["payload_id"] != payload_id:
         raise RunnerError("broker response payload ID mismatch")
     transfer_id = data["transfer_id"]
-    code = data["code"]
     if not isinstance(transfer_id, str) or len(transfer_id) != 32:
         raise RunnerError("broker returned an invalid transfer ID")
-    if not isinstance(code, str) or len(code.split("-")) < 9:
-        raise RunnerError("broker returned an invalid or weak Wormhole code")
+    try:
+        code = open_response_code(runner_private_key, data["code_envelope"])
+    except ControlEnvelopeError as exc:
+        raise RunnerError("could not decrypt the broker's one-time response") from exc
+    data["code"] = code
     if isinstance(data["expires_at"], bool) or not isinstance(data["expires_at"], int):
         raise RunnerError("broker returned an invalid transfer expiry")
     if data["expires_at"] <= int(time.time()):
