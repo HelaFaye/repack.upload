@@ -85,7 +85,6 @@ def request_transfer(
         data=body,
         method="POST",
         headers={
-            "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "Accept": "application/json",
             "Cache-Control": "no-store",
@@ -148,8 +147,6 @@ def receive_from_broker(
         payload_id=payload_id,
         audience=audience,
     )
-    result_holder = {}
-
     def run(reactor):
         return receive_payload(
             code=request["code"],
