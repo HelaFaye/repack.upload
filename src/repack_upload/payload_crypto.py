@@ -61,6 +61,22 @@ class SourceChangedError(PayloadCryptoError):
     """The source file changed between fingerprinting and encryption."""
 
 
+PAYLOAD_KEY_PURPOSE = "org.helafaye.repack-upload/ci-payload/file-encryption/v1"
+
+
+def derive_payload_key(wormhole_session, transfer_id: str) -> bytes:
+    """Derive a unique file-encryption key from an established Wormhole session.
+
+    Call only after the peer's Wormhole verifier has completed. Including the
+    random transfer ID in the purpose gives every payload a distinct key while
+    keeping the key out of the control plane and transfer manifest.
+    """
+    _validate_identifier(transfer_id, "transfer_id")
+    key = wormhole_session.derive_key(f"{PAYLOAD_KEY_PURPOSE}/{transfer_id}", 32)
+    _validate_key(key)
+    return key
+
+
 def _canonical_json(value: dict) -> bytes:
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
