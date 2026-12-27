@@ -4,6 +4,8 @@ Policy-checked file selection, placeholder repacking, local staging, and tempora
 
 ## Repository guidance
 
+See [current repository code status](docs/REPOSITORY-STATUS.md) for the verified mainline implementation, open integration work, CI state, and live-deployment gaps.
+
 Read [AGENTS.md](AGENTS.md) before changing code or policy. The default posture is deny-by-default: encryption does not grant permission to transfer proprietary or otherwise restricted data.
 
 ## Access profiles
