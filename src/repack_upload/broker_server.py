@@ -61,6 +61,19 @@ class BrokerSettings:
             raise BrokerError("cannot read broker configuration") from exc
         try:
             oidc = raw["oidc"]
+            workflow_shas = oidc.get("workflow_shas")
+            if (
+                not isinstance(workflow_shas, list)
+                or not workflow_shas
+                or any(
+                    not isinstance(sha, str)
+                    or not re.fullmatch(r"[0-9a-f]{40}", sha)
+                    for sha in workflow_shas
+                )
+            ):
+                raise ValueError(
+                    "oidc.workflow_shas must contain at least one reviewed 40-character lowercase SHA-1 commit ID"
+                )
             policy = OIDCPolicy(
                 audience=oidc["audience"],
                 repository_id=str(oidc["repository_id"]),
@@ -70,7 +83,7 @@ class BrokerSettings:
                 event_names=tuple(oidc["event_names"]),
                 actor_ids=tuple(str(x) for x in oidc["actor_ids"]),
                 environment=oidc["environment"],
-                workflow_shas=tuple(oidc.get("workflow_shas", [])),
+                workflow_shas=tuple(workflow_shas),
             )
             ttl = raw.get("lease_ttl_seconds", 300)
             if isinstance(ttl, bool) or not isinstance(ttl, int) or not 60 <= ttl <= 600:

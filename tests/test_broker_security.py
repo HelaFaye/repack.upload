@@ -341,6 +341,7 @@ def _broker_config(tmp_path, **overrides):
             "repository_id": "123456789",
             "repository_owner_id": "987654321",
             "workflow_ref": "HelaFaye/repack.upload/.github/workflows/payload-request.yml@refs/heads/main",
+            "workflow_shas": ["b" * 40],
             "ref": "refs/heads/main",
             "event_names": ["workflow_dispatch"],
             "actor_ids": ["1487129"],
@@ -361,6 +362,18 @@ def test_broker_config_separates_code_lease_from_transfer_timeout(tmp_path):
     assert settings.transfer_timeout_seconds == 3600
     assert settings.tunnel_public_url is None
     assert settings.tunnel_command == ()
+    assert settings.oidc_policy.workflow_shas == ("b" * 40,)
+
+
+@pytest.mark.parametrize("workflow_shas", [[], ["not-a-sha"], ["b" * 39], ["B" * 40]])
+def test_broker_config_rejects_missing_or_invalid_workflow_sha_pins(tmp_path, workflow_shas):
+    config = _broker_config(tmp_path)
+    config["oidc"]["workflow_shas"] = workflow_shas
+    config_path = tmp_path / "broker.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(BrokerError, match="workflow_shas"):
+        BrokerSettings.load(config_path)
 
 
 def test_broker_config_accepts_supervised_https_tunnel_command(tmp_path):

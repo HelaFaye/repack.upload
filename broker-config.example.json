@@ -19,7 +19,9 @@
     "repository_id": "1506074248",
     "repository_owner_id": "1487129",
     "workflow_ref": "HelaFaye/repack.upload/.github/workflows/payload-request.yml@refs/heads/main",
-    "workflow_shas": [],
+    "workflow_shas": [
+      "REPLACE_WITH_REVIEWED_40_CHARACTER_LOWERCASE_WORKFLOW_COMMIT_SHA"
+    ],
     "ref": "refs/heads/main",
     "event_names": [
       "workflow_dispatch"
