@@ -37,6 +37,19 @@ jobs:
       - name: Install payload receiver
         run: python -m pip install .
 
+      - name: Identify protected workflow revision
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          if [ "${#WORKFLOW_SHA}" -ne 40 ]; then
+            echo "GitHub did not provide a 40-character workflow SHA" >&2
+            exit 2
+          fi
+          case "$WORKFLOW_SHA" in
+            *[!0-9a-f]*|'') echo "GitHub did not provide a lowercase hexadecimal workflow SHA" >&2; exit 2 ;;
+          esac
+          printf 'Protected workflow SHA: %s\n' "$WORKFLOW_SHA"
+
       - name: Request and receive encrypted bundle
         env:
           REPACK_UPLOAD_BROKER_URL: ${{ vars.REPACK_UPLOAD_BROKER_URL }}

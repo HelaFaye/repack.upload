@@ -96,7 +96,7 @@ def test_preflight_passes_registered_private_payload_without_reading_source(tmp_
     monkeypatch.setattr(Path, "open", guarded_open)
     checks = run_preflight(config, payload_id="fixture-one")
     assert not [check for check in checks if check.status == "FAIL"]
-    assert any(check.name == "fixture-one source pins" and check.status == "PASS" for check in checks)
+    assert any(check.name == "payload fixture-one source pins" and check.status == "PASS" for check in checks)
 
 
 def test_preflight_warns_when_no_payload_is_approved(tmp_path):
@@ -115,7 +115,7 @@ def test_preflight_fails_closed_for_unapproved_selected_payload(tmp_path):
 def test_preflight_warns_on_unpinned_source_hash(tmp_path):
     config, _, _, _ = _deployment(tmp_path, pinned=False)
     checks = run_preflight(config, payload_id="fixture-one")
-    assert any(check.status == "WARN" and check.name == "fixture-one source pins" for check in checks)
+    assert any(check.status == "WARN" and check.name == "payload fixture-one source pins" for check in checks)
 
 
 def test_preflight_rejects_missing_source_file(tmp_path):

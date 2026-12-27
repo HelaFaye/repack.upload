@@ -23,3 +23,14 @@ This repository owns policy checks and transfer staging. Archive parsing, source
 The preferred protected CI path runs a **local broker** on the machine that holds approved payload files. CI requests a payload ID using GitHub Actions OIDC; the broker checks its local authorization registry and exact workflow revision allowlist, builds and file-encrypts a bundle, then transfers it through Magic Wormhole. OIDC tokens and complete broker responses—including the one-time code and transfer metadata—are sealed to the other peer's ephemeral public key, so the HTTPS tunnel provider sees only encrypted control messages. The data plane carries only ciphertext, with a second transport-encryption layer from Wormhole Transit. This adapter deliberately uses only the locally configured Transit relay: direct peer-supplied TCP hints are rejected so the runner cannot direct the local broker to arbitrary network addresses.
 
 The implementation includes the bundle/crypto primitives, OIDC validation, loopback broker API, sealed-box control envelopes, Wormhole sender/receiver, and a protected workflow template. A local end-to-end setup still needs a broker key, a private payload registry, protected GitHub Environment and repository variables, and an HTTPS tunnel. See [the CI test-payload contract](docs/CI-TEST-PAYLOADS.md).
+
+
+## Local broker preparation
+
+Run the read-only deployment check before starting the broker:
+
+```bash
+repack-upload preflight --config /secure/path/broker-config.json
+```
+
+Use `--payload-id ID` to inspect a specific approved registration and `--check-tunnel` only after the tunnel is running. Preflight does not start services, read payload contents, compute source hashes, or transfer data. See [the local broker operations runbook](docs/LOCAL-BROKER-OPERATIONS.md).
