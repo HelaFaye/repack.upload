@@ -61,7 +61,10 @@ def generate_control_keypair(private_path: str | Path) -> str:
 def load_control_private_key(path: str | Path) -> PrivateKey:
     path = Path(path)
     try:
-        mode = stat.S_IMODE(path.stat().st_mode)
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            raise ControlEnvelopeError("broker private key must be a regular file, not a symlink")
+        mode = stat.S_IMODE(info.st_mode)
         if os.name == "posix" and mode & 0o077:
             raise ControlEnvelopeError("broker private key must not be accessible to group or others")
         raw = base64.b64decode(path.read_text(encoding="ascii").strip(), validate=True)
