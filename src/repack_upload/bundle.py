@@ -160,6 +160,8 @@ def build_bundle(
                     if (
                         (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
                         or before.st_size != after.st_size
+                        or before.st_mtime_ns != after.st_mtime_ns
+                        or before.st_ctime_ns != after.st_ctime_ns
                         or file_size != before.st_size
                     ):
                         raise BundleError(f"source changed while bundling: {archive_path}")
