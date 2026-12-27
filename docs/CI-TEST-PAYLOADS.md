@@ -26,6 +26,8 @@ Raw runtime traces and access profiles need separate handling from ordinary test
 
 The receiver's verified output is an input to the consuming project's test job, not proof that the port passed. The OpenEra/SixEra workflow must still select the intended candidate revision, run its own tests, compare against the appropriate baseline, and publish only non-sensitive approved results. Do not execute unreviewed pull-request code while restricted plaintext is present.
 
+For OpenEra/SixEra specifically, the objective is to measure competing approaches against one another and select the fastest approach that passes the consuming project's correctness/accuracy gates. This broker only supplies authorized inputs; it does not measure correctness, collect benchmark timings, rank candidate implementations, or decide a winner. SixEra's current policy prohibits game content and title-derived captures in GitHub CI, so this broker must not be used to move those materials to a hosted runner. Use synthetic fixtures in CI and keep actual-title A/B measurements, captures, and raw profiles local. A non-synthetic CI payload is eligible only when it is not prohibited by the consuming repository's policy and its exact source/data class, purpose, destination, runner/workflow identity, and retention are explicitly authorized.
+
 ## Why Magic Wormhole
 
 Use the upstream `magic-wormhole` Python implementation:
