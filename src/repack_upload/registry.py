@@ -60,6 +60,11 @@ class PayloadRegistry:
         required = ("data_class", "purpose", "approval_reference", "repository_id", "workflow_ref")
         if any(not isinstance(auth.get(field), str) or not auth[field].strip() for field in required):
             raise RegistryError("payload authorization record is incomplete")
+        if auth.get("encrypted_transfer_allowed") is not True or auth.get("ci_usage_allowed") is not True:
+            raise RegistryError("authorization must explicitly permit encrypted transfer and CI use")
+        retention = auth.get("retention_seconds")
+        if isinstance(retention, bool) or not isinstance(retention, int) or not 1 <= retention <= 86_400:
+            raise RegistryError("authorization must specify a retention period no longer than 24 hours")
         if str(claims.get("repository_id")) != auth["repository_id"]:
             raise RegistryError("workflow repository is not authorized for this payload")
         if claims.get("workflow_ref") != auth["workflow_ref"]:
