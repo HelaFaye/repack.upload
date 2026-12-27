@@ -17,3 +17,7 @@ This repository currently defines policy and the interchange contract only. Draf
 ## Scope boundary
 
 This repository owns policy checks and transfer staging. Archive parsing, source-offset-to-entry mapping, and archive rewriting belong in an explicit integration with [vicerpf](https://github.com/HelaFaye/vicerpf), not a second archive implementation here.
+
+## CI test-payload delivery
+
+The default CI suite uses synthetic fixtures. An opt-in protected integration suite may use non-synthetic payloads only when the exact content class and transfer are authorized. Payloads remain in private external storage; trusted GitHub Actions workflows authenticate with OIDC, receive short-lived scoped download leases, and decrypt only in an isolated job workspace. See [the CI test-payload contract](docs/CI-TEST-PAYLOADS.md). This is currently a design contract; no broker, storage adapter, or decryption client is implemented yet.
