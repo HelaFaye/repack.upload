@@ -11,6 +11,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from repack_upload.broker_server import BrokerError, BrokerSettings
 from repack_upload.bundle import BundleError, BundleFile, build_bundle
 from repack_upload.github_oidc import GitHubOIDCValidator, OIDCError, OIDCPolicy
 from repack_upload.registry import PayloadRegistry, RegistryError
@@ -296,3 +297,94 @@ def test_transfer_ids_are_random_128_bit_hex():
     second = new_transfer_id()
     assert len(first) == len(second) == 32
     assert first != second
+
+
+def _broker_config(tmp_path, **overrides):
+    config = {
+        "bind_host": "127.0.0.1",
+        "bind_port": 8765,
+        "registry_path": str(tmp_path / "payload-registry.json"),
+        "staging_directory": str(tmp_path / "staging"),
+        "control_private_key_path": str(tmp_path / "broker-control.key"),
+        "state_path": str(tmp_path / "broker-state.sqlite3"),
+        "mailbox_relay": "wss://relay.magic-wormhole.io/v1",
+        "transit_relay": "tcp:transit.magic-wormhole.io:4001",
+        "oidc": {
+            "audience": "repack-upload-broker",
+            "repository_id": "123456789",
+            "repository_owner_id": "987654321",
+            "workflow_ref": "HelaFaye/repack.upload/.github/workflows/payload-request.yml@refs/heads/main",
+            "ref": "refs/heads/main",
+            "event_names": ["workflow_dispatch"],
+            "actor_ids": ["1487129"],
+            "environment": "payload-access",
+        },
+    }
+    config.update(overrides)
+    return config
+
+
+def test_broker_config_separates_code_lease_from_transfer_timeout(tmp_path):
+    config_path = tmp_path / "broker.json"
+    config_path.write_text(json.dumps(_broker_config(tmp_path)), encoding="utf-8")
+
+    settings = BrokerSettings.load(config_path)
+
+    assert settings.lease_ttl_seconds == 300
+    assert settings.transfer_timeout_seconds == 3600
+    assert settings.tunnel_public_url is None
+    assert settings.tunnel_command == ()
+
+
+def test_broker_config_accepts_supervised_https_tunnel_command(tmp_path):
+    config = _broker_config(tmp_path)
+    config["tunnel"] = {
+        "public_url": "https://payload.example.test",
+        "command": ["cloudflared", "tunnel", "run", "repack-upload"],
+        "startup_timeout_seconds": 45,
+    }
+    config_path = tmp_path / "broker.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    settings = BrokerSettings.load(config_path)
+
+    assert settings.tunnel_public_url == "https://payload.example.test"
+    assert settings.tunnel_command == ("cloudflared", "tunnel", "run", "repack-upload")
+    assert settings.tunnel_startup_timeout_seconds == 45
+
+
+@pytest.mark.parametrize(
+    "tunnel",
+    [
+        {"public_url": "http://payload.example.test", "command": ["tunnel-client"]},
+        {"public_url": "https://user:password@payload.example.test", "command": ["tunnel-client"]},
+        {"public_url": "https://payload.example.test", "command": "tunnel-client"},
+        {"public_url": 123, "command": []},
+        {"public_url": "https://payload.example.test", "command": ["tunnel-client"], "startup_timeout_seconds": 2},
+    ],
+)
+def test_broker_config_rejects_unsafe_tunnel_settings(tmp_path, tunnel):
+    config = _broker_config(tmp_path, tunnel=tunnel)
+    config_path = tmp_path / "broker.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(BrokerError):
+        BrokerSettings.load(config_path)
+
+
+def test_broker_config_rejects_unbounded_transfer_timeout(tmp_path):
+    config = _broker_config(tmp_path, transfer_timeout_seconds=86_400)
+    config_path = tmp_path / "broker.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(BrokerError, match="transfer_timeout_seconds"):
+        BrokerSettings.load(config_path)
+
+
+def test_broker_config_requires_tunnel_url_when_command_is_configured(tmp_path):
+    config = _broker_config(tmp_path, tunnel={"command": ["tunnel-client"]})
+    config_path = tmp_path / "broker.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(BrokerError, match="public_url"):
+        BrokerSettings.load(config_path)
