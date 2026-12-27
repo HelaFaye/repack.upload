@@ -1,0 +1,59 @@
+name: Request protected test payload
+
+on:
+  workflow_dispatch:
+    inputs:
+      payload_id:
+        description: Locally registered payload ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: repack-upload-protected-payload
+  cancel-in-progress: false
+
+jobs:
+  receive-payload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: payload-access
+    steps:
+      - name: Check out protected workflow revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install payload receiver
+        run: python -m pip install .
+
+      - name: Request and receive encrypted bundle
+        env:
+          REPACK_UPLOAD_BROKER_URL: ${{ vars.REPACK_UPLOAD_BROKER_URL }}
+          PAYLOAD_ID: ${{ inputs.payload_id }}
+        run: |
+          if [ -z "$REPACK_UPLOAD_BROKER_URL" ]; then
+            echo "REPACK_UPLOAD_BROKER_URL repository variable is not configured" >&2
+            exit 2
+          fi
+          repack-upload receive \
+            --broker-url "$REPACK_UPLOAD_BROKER_URL" \
+            --payload-id "$PAYLOAD_ID" \
+            --output-dir "$RUNNER_TEMP/repack-upload"
+
+      - name: Confirm verified bundle is available
+        env:
+          PAYLOAD_ID: ${{ inputs.payload_id }}
+        run: |
+          test -d "$RUNNER_TEMP/repack-upload"
+          find "$RUNNER_TEMP/repack-upload" -maxdepth 1 -type f -name '*.zip' -printf '%f %s bytes\n'
