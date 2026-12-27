@@ -40,6 +40,7 @@ jobs:
       - name: Request and receive encrypted bundle
         env:
           REPACK_UPLOAD_BROKER_URL: ${{ vars.REPACK_UPLOAD_BROKER_URL }}
+          REPACK_UPLOAD_BROKER_PUBLIC_KEY: ${{ vars.REPACK_UPLOAD_BROKER_PUBLIC_KEY }}
           PAYLOAD_ID: ${{ inputs.payload_id }}
         run: |
           if [ -z "$REPACK_UPLOAD_BROKER_URL" ]; then
