@@ -181,42 +181,45 @@ class LocalBroker:
             connection = sqlite3.connect(path, timeout=10)
         finally:
             os.umask(old_umask)
-        with connection as db:
-            db.execute("PRAGMA busy_timeout=10000")
-            db.execute(
-                """
-                CREATE TABLE IF NOT EXISTS transfer_requests (
-                    request_id TEXT PRIMARY KEY,
-                    repository_id TEXT NOT NULL,
-                    run_id TEXT NOT NULL,
-                    run_attempt TEXT NOT NULL,
-                    payload_id TEXT NOT NULL,
-                    created_at REAL NOT NULL,
-                    UNIQUE(repository_id, run_id, run_attempt)
-                )
-                """
-            )
-            db.execute("DELETE FROM transfer_requests WHERE created_at < ?", (time.time() - 30 * 86400,))
-            try:
+        try:
+            with connection as db:
+                db.execute("PRAGMA busy_timeout=10000")
                 db.execute(
-                    "INSERT INTO transfer_requests "
-                    "(request_id, repository_id, run_id, run_attempt, payload_id, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (
-                        request_id,
-                        str(claims["repository_id"]),
-                        str(claims["run_id"]),
-                        str(claims["run_attempt"]),
-                        payload_id,
-                        time.time(),
-                    ),
+                    """
+                    CREATE TABLE IF NOT EXISTS transfer_requests (
+                        request_id TEXT PRIMARY KEY,
+                        repository_id TEXT NOT NULL,
+                        run_id TEXT NOT NULL,
+                        run_attempt TEXT NOT NULL,
+                        payload_id TEXT NOT NULL,
+                        created_at REAL NOT NULL,
+                        UNIQUE(repository_id, run_id, run_attempt)
+                    )
+                    """
                 )
-            except sqlite3.IntegrityError as exc:
-                raise BrokerError("this workflow run attempt has already requested a payload") from exc
+                db.execute("DELETE FROM transfer_requests WHERE created_at < ?", (time.time() - 30 * 86400,))
+                try:
+                    db.execute(
+                        "INSERT INTO transfer_requests "
+                        "(request_id, repository_id, run_id, run_attempt, payload_id, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            request_id,
+                            str(claims["repository_id"]),
+                            str(claims["run_id"]),
+                            str(claims["run_attempt"]),
+                            payload_id,
+                            time.time(),
+                        ),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    raise BrokerError("this workflow run attempt has already requested a payload") from exc
+        finally:
+            connection.close()
         try:
             os.chmod(path, 0o600)
-        except OSError:
-            _LOG.warning("could not apply restrictive permissions to broker state database")
+        except OSError as exc:
+            raise BrokerError("could not restrict broker state database permissions") from exc
 
     def begin_transfer(self, payload_id: str, request_id: str, claims: dict) -> dict:
         if not _REQUEST_ID_RE.fullmatch(request_id or ""):
@@ -351,9 +354,33 @@ class LocalBroker:
                 "transfer_expires_at": self._active.get("transfer_expires_at"),
             }
 
+    def _cleanup_stale_staging(self):
+        root = self.settings.staging_directory
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if root.is_symlink() or not root.is_dir():
+            raise BrokerError("staging_directory must be a real directory, not a symlink")
+        os.chmod(root, 0o700)
+        pattern = re.compile(r"^\\.[0-9a-f]{32}\\.(?:bundle\\.zip|payload\\.enc)$")
+        removed = 0
+        for candidate in root.iterdir():
+            if not pattern.fullmatch(candidate.name):
+                continue
+            try:
+                info = candidate.lstat()
+                if not candidate.is_symlink() and info.st_mode & 0o170000 == 0o100000:
+                    candidate.unlink()
+                    removed += 1
+            except FileNotFoundError:
+                continue
+            except OSError:
+                _LOG.warning("could not remove a stale broker staging file")
+        if removed:
+            _LOG.info("removed %d stale broker staging files from a previous run", removed)
+
     def start_http(self):
         if self._server is not None:
             raise BrokerError("broker HTTP server is already running")
+        self._cleanup_stale_staging()
         broker = self
 
         class Handler(BaseHTTPRequestHandler):
