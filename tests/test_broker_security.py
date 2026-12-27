@@ -10,8 +10,9 @@ from pathlib import Path
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from nacl.public import PrivateKey
 
-from repack_upload.broker_server import BrokerError, BrokerSettings
+from repack_upload.broker_server import BrokerError, BrokerSettings, LocalBroker
 from repack_upload.bundle import BundleError, BundleFile, build_bundle
 from repack_upload.github_oidc import GitHubOIDCValidator, OIDCError, OIDCPolicy
 from repack_upload.registry import PayloadRegistry, RegistryError
@@ -388,3 +389,80 @@ def test_broker_config_requires_tunnel_url_when_command_is_configured(tmp_path):
 
     with pytest.raises(BrokerError, match="public_url"):
         BrokerSettings.load(config_path)
+
+
+def _broker_settings_for_test(tmp_path):
+    policy = OIDCPolicy(
+        audience="repack-upload-broker",
+        repository_id="123456789",
+        repository_owner_id="987654321",
+        workflow_ref="HelaFaye/repack.upload/.github/workflows/payload-request.yml@refs/heads/main",
+        ref="refs/heads/main",
+        event_names=("workflow_dispatch",),
+        actor_ids=("1487129",),
+        environment="payload-access",
+    )
+    return BrokerSettings(
+        bind_host="127.0.0.1",
+        bind_port=8765,
+        registry_path=tmp_path / "registry.json",
+        staging_directory=tmp_path / "staging",
+        control_private_key_path=tmp_path / "broker.key",
+        state_path=tmp_path / "state.sqlite3",
+        mailbox_relay="wss://relay.magic-wormhole.io/v1",
+        transit_relay="tcp:transit.magic-wormhole.io:4001",
+        lease_ttl_seconds=300,
+        transfer_timeout_seconds=3600,
+        tunnel_public_url=None,
+        tunnel_command=(),
+        tunnel_startup_timeout_seconds=60,
+        oidc_policy=policy,
+    )
+
+
+def test_broker_replay_guard_persists_across_instances(tmp_path):
+    settings = _broker_settings_for_test(tmp_path)
+    first = LocalBroker(settings, validator=object(), registry=object(), control_private_key=PrivateKey.generate())
+    claims = {
+        "repository_id": "123456789",
+        "run_id": "98765",
+        "run_attempt": "1",
+    }
+    first._record_request("a" * 32, "fixture-a", claims)
+
+    assert settings.state_path.exists()
+    if os.name == "posix":
+        assert stat.S_IMODE(settings.state_path.stat().st_mode) == 0o600
+
+    second = LocalBroker(settings, validator=object(), registry=object(), control_private_key=PrivateKey.generate())
+    with pytest.raises(BrokerError, match="already requested"):
+        second._record_request("b" * 32, "fixture-b", claims)
+
+
+def test_broker_startup_removes_only_its_own_stale_stage_files(tmp_path):
+    settings = _broker_settings_for_test(tmp_path)
+    broker = LocalBroker(settings, validator=object(), registry=object(), control_private_key=PrivateKey.generate())
+    settings.staging_directory.mkdir()
+    stale_bundle = settings.staging_directory / ("." + "a" * 32 + ".bundle.zip")
+    stale_cipher = settings.staging_directory / ("." + "b" * 32 + ".payload.enc")
+    unrelated = settings.staging_directory / "keep-me.txt"
+    stale_bundle.write_bytes(b"old local bundle")
+    stale_cipher.write_bytes(b"old local ciphertext")
+    unrelated.write_bytes(b"unrelated")
+
+    broker._cleanup_stale_staging()
+
+    assert not stale_bundle.exists()
+    assert not stale_cipher.exists()
+    assert unrelated.read_bytes() == b"unrelated"
+
+
+def test_broker_startup_rejects_symlinked_staging_directory(tmp_path):
+    settings = _broker_settings_for_test(tmp_path)
+    broker = LocalBroker(settings, validator=object(), registry=object(), control_private_key=PrivateKey.generate())
+    actual = tmp_path / "actual-staging"
+    actual.mkdir()
+    settings.staging_directory.symlink_to(actual, target_is_directory=True)
+
+    with pytest.raises(BrokerError, match="not a symlink"):
+        broker._cleanup_stale_staging()
