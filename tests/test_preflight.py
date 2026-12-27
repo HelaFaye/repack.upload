@@ -161,3 +161,32 @@ def test_preflight_does_not_follow_key_symlink(tmp_path):
     config.write_text(json.dumps(data), encoding="utf-8")
     checks = run_preflight(config)
     assert any(check.status == "FAIL" and check.name == "broker private key" for check in checks)
+
+
+def test_preflight_rejects_symlinked_key_parent(tmp_path):
+    config, _, _, key = _deployment(tmp_path)
+    real_parent = key.parent
+    alias_parent = tmp_path / "key-directory-alias"
+    alias_parent.symlink_to(real_parent, target_is_directory=True)
+    data = json.loads(config.read_text(encoding="utf-8"))
+    data["control_private_key_path"] = str(alias_parent / key.name)
+    config.write_text(json.dumps(data), encoding="utf-8")
+
+    checks = run_preflight(config)
+
+    assert any(check.status == "FAIL" and check.name == "broker private key" for check in checks)
+
+
+def test_preflight_rejects_symlinked_ancestor_of_source_root(tmp_path):
+    config, registry, source, _ = _deployment(tmp_path)
+    alias_parent = tmp_path / "source-parent-alias"
+    alias_parent.symlink_to(tmp_path, target_is_directory=True)
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["source_root"] = str(alias_parent / source.name)
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    if os.name == "posix":
+        registry.chmod(0o600)
+
+    checks = run_preflight(config, payload_id="fixture-one")
+
+    assert any(check.status == "FAIL" and check.name == "payload source root" for check in checks)

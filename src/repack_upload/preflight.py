@@ -34,8 +34,24 @@ def _result(checks: list[PreflightCheck], status: str, name: str, detail: str) -
     checks.append(PreflightCheck(status=status, name=name, detail=detail))
 
 
+def _has_symlink_component(path: Path) -> bool:
+    """Return true if any existing component of an absolute path is a symlink."""
+    absolute = path.absolute()
+    for component in reversed((absolute, *absolute.parents)):
+        try:
+            if stat.S_ISLNK(component.lstat().st_mode):
+                return True
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return False
+
+
 def _private_file(path: Path, label: str, checks: list[PreflightCheck]) -> bool:
     try:
+        if _has_symlink_component(path):
+            raise OSError("path contains a symlink component")
         info = path.lstat()
     except OSError:
         _result(checks, "FAIL", label, "file is missing or inaccessible")
@@ -50,8 +66,10 @@ def _private_file(path: Path, label: str, checks: list[PreflightCheck]) -> bool:
     return True
 
 
-def _safe_directory(path: Path, label: str, checks: list[PreflightCheck,], *, require_exists: bool) -> bool:
+def _safe_directory(path: Path, label: str, checks: list[PreflightCheck], *, require_exists: bool) -> bool:
     try:
+        if _has_symlink_component(path):
+            raise OSError("path contains a symlink component")
         if require_exists:
             info = path.lstat()
             if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
