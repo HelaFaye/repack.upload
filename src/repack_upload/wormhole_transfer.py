@@ -290,6 +290,7 @@ def receive_payload(
     tr = None
     pipe = None
     plaintext_published = False
+    final_created = False
 
     try:
         w = create(APP_ID, mailbox_relay, reactor)
@@ -361,14 +362,10 @@ def receive_payload(
 
         # Publish atomically without overwriting a previous transfer.
         os.link(plain_partial, final_path)
+        final_created = True
         plaintext_published = True
         plain_partial.unlink()
 
-        _send(w, {
-            "type": "ack",
-            "ciphertext_size": manifest["ciphertext_size"],
-            "ciphertext_sha256": manifest["ciphertext_sha256"],
-        })
         yield pipe.send_record(_encode_control({
             "type": "ack",
             "ciphertext_size": manifest["ciphertext_size"],
@@ -414,7 +411,7 @@ def receive_payload(
             plain_partial.unlink()
         except FileNotFoundError:
             pass
-        if not plaintext_published:
+        if final_created and not plaintext_published:
             try:
                 final_path.unlink()
             except FileNotFoundError:
