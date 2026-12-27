@@ -102,10 +102,11 @@ class BrokerSettings:
             tunnel_startup_timeout = tunnel.get("startup_timeout_seconds", 60)
             if tunnel_public_url is not None:
                 from urllib.parse import urlsplit
+                if not isinstance(tunnel_public_url, str):
+                    raise ValueError("tunnel.public_url must be a string")
                 parsed_tunnel_url = urlsplit(tunnel_public_url)
                 if (
-                    not isinstance(tunnel_public_url, str)
-                    or parsed_tunnel_url.scheme != "https"
+                    parsed_tunnel_url.scheme != "https"
                     or not parsed_tunnel_url.netloc
                     or parsed_tunnel_url.username
                     or parsed_tunnel_url.password
@@ -511,8 +512,14 @@ def run_broker(config_path: str | Path):
     broker = LocalBroker(settings)
 
     def start():
-        broker.start_http()
-        broker.start_tunnel()
+        try:
+            broker.start_http()
+            broker.start_tunnel()
+        except Exception:
+            broker.stop_http()
+            if reactor.running:
+                reactor.stop()
+            raise
 
     reactor.callWhenRunning(start)
     try:
