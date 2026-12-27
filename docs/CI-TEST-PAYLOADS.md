@@ -131,8 +131,10 @@ Implemented foundation:
 - deterministic ZIP bundle creation with symlink/path-traversal rejection and source-mutation checks;
 - local payload registry with explicit encrypted-transfer/CI authorization and size/file limits;
 - GitHub Actions OIDC issuer/audience/signature/claim validation;
-- sealed-box control envelopes that hide the OIDC token and one-time Wormhole code from the reverse-tunnel provider;
+- sealed-box control envelopes for the full request and response, hiding the OIDC token, one-time Wormhole code, payload/transfer IDs, deadlines, and transfer limits from the reverse-tunnel provider;
 - loopback-only local broker HTTP endpoint and an eight-word Magic Wormhole sender/receiver adapter;
+- relay-only Transit connections, with peer-supplied direct/alternate relay hints rejected against the locally configured relay;
+- broker-enforced authorization expiry caps, run-attempt replay protection, private receiver output directory, and hard-link rejection;
 - protected workflow-dispatch receiver template and ordinary CI unit tests.
 
 Still requires local end-to-end validation:
@@ -150,4 +152,6 @@ The current implementation pass fixed missing runtime imports in the runner cont
 
 The bundle selector also rejects hard-linked source files and checks that the link count remains stable while reading. CI covers the sealed request/response round trip, broker expiry and failure lifecycle, hard-link rejection, private receiver-directory handling, bundle/crypto integrity, and policy validation.
 
-Commit `75818c729e667331c5a2b8bd1e8751c1e8a012c4` passed the full unit/security suite. The relay-only enforcement and private output directory are newer changes and require their own exact-head CI result. No unit suite proves a live Magic Wormhole transfer, custom relay deployment, reverse-tunnel deployment, or the real protected GitHub OIDC claim set; those still require a configured local broker and a two-peer end-to-end run.
+The complete implementation at `39ebc6dcd502dd0a1aa33dc2964b3eb078651eb4` passed the full unit/security suite on both the branch push (run `52070198469`) and PR validation (run `52070204324`). Coverage includes the sealed full-response control exchange, runner request flow, broker expiry/failure lifecycle, hard-link rejection, private receiver-directory handling, configured-relay-only enforcement, bundle/crypto integrity, and policy validation.
+
+This remains unit/security validation—not proof of a live Magic Wormhole transfer, custom relay deployment, reverse-tunnel deployment, or the real protected GitHub OIDC claim set. Those still require a configured local broker and a two-peer end-to-end run.
