@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 import uuid
@@ -71,6 +72,22 @@ def _validate_transfer_request(payload_id: str, transfer_id: str) -> None:
         raise WormholeTransferError("invalid payload ID")
     if not isinstance(transfer_id, str) or not _TRANSFER_ID_RE.fullmatch(transfer_id):
         raise WormholeTransferError("invalid transfer ID")
+
+
+def _prepare_output_directory(path: str | Path) -> Path:
+    """Create a private receiver directory and reject a symlink/non-directory."""
+    directory = Path(path)
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        metadata = directory.lstat()
+        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+            raise WormholeTransferError("receiver output must be a real directory, not a symlink")
+        os.chmod(directory, 0o700)
+    except WormholeTransferError:
+        raise
+    except OSError as exc:
+        raise WormholeTransferError("could not prepare private receiver output directory") from exc
+    return directory
 
 
 def _validate_offer(
@@ -325,8 +342,7 @@ def receive_payload(
 ):
     """Receive ciphertext, verify it, decrypt it, and publish the bundle."""
     _validate_transfer_request(payload_id, transfer_id)
-    output_directory = Path(output_directory)
-    output_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    output_directory = _prepare_output_directory(output_directory)
     final_path = output_directory / f"{transfer_id}.zip"
     cipher_fd, cipher_name = tempfile.mkstemp(
         prefix=f".{transfer_id}.", suffix=".ciphertext.part", dir=output_directory

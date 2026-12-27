@@ -142,3 +142,12 @@ Still requires local end-to-end validation:
 - validate the protected workflow against the repository's actual OIDC claims and branch/environment protection.
 
 Do not report the feature as ready until both peers can complete an end-to-end encrypted transfer, the one-time control lease expires/revokes correctly, and the exact trusted workflow passes its integration checks.
+
+
+## Engineering validation — 2026-12-26
+
+The current implementation pass fixed missing runtime imports in the runner control client and Magic Wormhole transfer adapter, wired the broker's ciphertext ceiling into its response, capped both deadlines at the registry authorization expiry, and ensured staging failures release the single-transfer slot. Failed transfer callbacks are consumed after recording a terminal state. The receiver now removes a published plaintext bundle if acknowledgement or Transit shutdown fails, and prepares its output directory with private permissions while rejecting a symlink.
+
+The bundle selector also rejects hard-linked source files and checks that the link count remains stable while reading. CI covers the sealed request/response round trip, broker expiry and failure lifecycle, hard-link rejection, private receiver-directory handling, bundle/crypto integrity, and policy validation.
+
+The current exact-head GitHub Actions run passed on commit `75818c729e667331c5a2b8bd1e8751c1e8a012c4`. This remains unit/security validation—not proof of a live Magic Wormhole transfer, relay fallback, reverse-tunnel deployment, or the real protected GitHub OIDC claim set. Those still require a configured local broker and an end-to-end run.

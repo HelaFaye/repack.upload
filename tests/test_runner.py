@@ -88,3 +88,34 @@ def test_magic_wormhole_runtime_dependencies_are_imported():
     assert callable(transfer.time.time)
     assert transfer.concurrent.futures.Future
     assert transfer.MAX_CIPHERTEXT_BYTES > 0
+
+
+def test_receiver_output_directory_is_private(tmp_path):
+    import stat
+
+    from repack_upload.wormhole_transfer import _prepare_output_directory
+
+    output = _prepare_output_directory(tmp_path / "private-output")
+
+    assert output.is_dir()
+    assert stat.S_IMODE(output.stat().st_mode) & 0o077 == 0
+
+
+def test_receiver_output_directory_rejects_symlink(tmp_path):
+    import pytest
+
+    from repack_upload.wormhole_transfer import (
+        WormholeTransferError,
+        _prepare_output_directory,
+    )
+
+    target = tmp_path / "actual"
+    target.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+
+    with pytest.raises(WormholeTransferError, match="real directory"):
+        _prepare_output_directory(alias)
