@@ -135,7 +135,9 @@ Implemented foundation:
 - loopback-only local broker HTTP endpoint and an eight-word Magic Wormhole sender/receiver adapter;
 - relay-only Transit connections, with peer-supplied direct/alternate relay hints rejected against the locally configured relay;
 - broker-enforced authorization expiry caps, run-attempt replay protection, private receiver output directory, and hard-link rejection;
-- protected workflow-dispatch receiver template and ordinary CI unit tests.
+- read-only `repack-upload preflight` for local key/config/registry/source metadata, source pins, relay/tunnel configuration, and path-component validation;
+- local deployment runbook and protected workflow step that prints only the public `github.workflow_sha` value for exact local allowlisting;
+- protected workflow-dispatch receiver template and ordinary CI unit/security tests.
 
 Still requires local end-to-end validation:
 - configure the private broker key, local payload registry, protected GitHub Environment, repository variables, and HTTPS tunnel;
@@ -160,3 +162,14 @@ This remains unit/security validation—not proof of a live Magic Wormhole trans
 ### Exact workflow revision pinning
 
 The local broker now requires a non-empty `oidc.workflow_shas` allowlist containing one or more exact 40-character lowercase workflow commit IDs. It refuses to start with an empty, malformed, or placeholder value. When the protected workflow changes, review the new revision and update the local private broker configuration before granting access again. This binds authorization to both the stable `workflow_ref` and an explicitly reviewed workflow revision.
+
+
+### Local deployment preparation — 2026-12-26
+
+Added `repack-upload preflight --config ...`, with optional `--payload-id` and `--check-tunnel`. It validates the private broker key and registry permissions, exact workflow SHA allowlist, payload authorization binding, source root and registered file metadata, file/count/byte limits, missing/malformed source pins, staging/state parents, relay syntax, and configured tunnel executable. It does not start services, hash source content, read payload bytes, or transfer data. The `--check-tunnel` option performs only an HTTPS `GET /healthz` after the tunnel is already running.
+
+Added [the local broker deployment runbook](LOCAL-BROKER-OPERATIONS.md), covering installation, key/config preparation, registry approval, GitHub Environment protection, tunnel setup, first-transfer acceptance criteria, and rollback. The protected workflow now prints only the `github.workflow_sha` commit identifier so the operator can configure the exact local allowlist without printing or decoding an OIDC token. GitHub documents this claim as the commit SHA for the workflow file.
+
+The preflight includes regression tests proving it does not read source bytes and rejects symlinked file/path components. The latest exact head, `349851a9e8763c871437a80f285da4cb428a41d5`, passed the unit/security suite on both push run `52071483629` and PR run `52071487052`.
+
+No live transfer, tunnel deployment, or real GitHub OIDC exchange has been performed by these tests. The local private key, actual registry, source mount, tunnel credentials, GitHub Environment approval, exact workflow pin, and two-peer test remain operator-side gates.
