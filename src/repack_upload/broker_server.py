@@ -24,7 +24,7 @@ from twisted.internet import reactor
 from .control_crypto import ControlEnvelopeError, load_control_private_key, open_request, seal_response_code
 from .github_oidc import GitHubOIDCValidator, OIDCPolicy
 from .registry import PayloadRegistry, RegistryError
-from .wormhole_transfer import send_payload
+from .wormhole_transfer import MAX_CIPHERTEXT_BYTES, send_payload
 
 
 _LOG = logging.getLogger("repack_upload.broker")
@@ -239,8 +239,14 @@ class LocalBroker:
             self._active = active
 
         transfer_id = uuid.uuid4().hex
-        self.settings.staging_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(self.settings.staging_directory, 0o700)
+        try:
+            self.settings.staging_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if self.settings.staging_directory.is_symlink() or not self.settings.staging_directory.is_dir():
+                raise BrokerError("staging_directory must be a real directory, not a symlink")
+            os.chmod(self.settings.staging_directory, 0o700)
+        except Exception as exc:
+            self._finish(active, "failed")
+            raise BrokerError("could not prepare the private staging directory") from exc
         bundle_path = self.settings.staging_directory / f".{transfer_id}.bundle.zip"
 
         now = time.time()
@@ -248,6 +254,13 @@ class LocalBroker:
         transfer_ttl = min(self.settings.transfer_timeout_seconds, spec.retention_seconds)
         code_expires_at = now + code_ttl
         transfer_expires_at = now + transfer_ttl
+        if spec.expires_at is not None:
+            authorization_deadline = float(spec.expires_at)
+            code_expires_at = min(code_expires_at, authorization_deadline)
+            transfer_expires_at = min(transfer_expires_at, authorization_deadline)
+        if code_expires_at <= now or transfer_expires_at <= now:
+            self._finish(active, "failed")
+            raise RegistryError("payload authorization expires before transfer can start")
         code_future: concurrent.futures.Future = concurrent.futures.Future()
 
         def update(status: str):
@@ -323,23 +336,36 @@ class LocalBroker:
                 self._active = None
 
     def _transfer_done(self, active: dict, bundle_path: Path, result):
+        cleanup_failed = False
         try:
             bundle_path.unlink()
         except FileNotFoundError:
             pass
-        self._finish(active, "complete")
-        _LOG.info("payload transfer completed id=%s payload=%s", result["transfer_id"], result["payload_id"])
+        except OSError:
+            cleanup_failed = True
+        self._finish(active, "cleanup_failed" if cleanup_failed else "complete")
+        if cleanup_failed:
+            _LOG.error("payload transfer completed but local bundle cleanup failed request=%s", active["request_id"])
+        else:
+            _LOG.info("payload transfer completed id=%s payload=%s", result["transfer_id"], result["payload_id"])
         return result
 
     def _transfer_failed(self, active: dict, bundle_path: Path, failure):
+        cleanup_failed = False
         try:
             bundle_path.unlink()
         except FileNotFoundError:
             pass
-        self._finish(active, "failed")
+        except OSError:
+            cleanup_failed = True
+        self._finish(active, "cleanup_failed" if cleanup_failed else "failed")
         # Do not log raw exception strings: they may contain local paths or secrets.
-        _LOG.warning("payload transfer failed request=%s", active["request_id"])
-        return failure
+        if cleanup_failed:
+            _LOG.error("payload transfer failed and local bundle cleanup failed request=%s", active["request_id"])
+        else:
+            _LOG.warning("payload transfer failed request=%s", active["request_id"])
+        # Consume the Twisted Failure after recording the terminal state.
+        return None
 
     def status(self) -> dict:
         with self._lock:

@@ -7,11 +7,13 @@ command-line output is parsed.
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import os
 import re
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -425,6 +427,9 @@ def receive_payload(
         }))
         yield pipe.close()
         pipe = None
+        # Keep the published plaintext only after the sender has received the
+        # verified-ciphertext acknowledgement and the Transit pipe has closed.
+        plaintext_published = True
         if update:
             update("complete")
         return {

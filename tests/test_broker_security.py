@@ -467,3 +467,65 @@ def test_broker_startup_rejects_symlinked_staging_directory(tmp_path):
 
     with pytest.raises(BrokerError, match="not a symlink"):
         broker._cleanup_stale_staging()
+
+def test_broker_caps_transfer_deadlines_to_authorization_expiry(tmp_path, monkeypatch):
+    import repack_upload.broker_server as broker_server_module
+    from types import SimpleNamespace
+
+    settings = _broker_settings_for_test(tmp_path)
+    expiry = int(time.time()) + 1800
+    spec = SimpleNamespace(
+        source_root=tmp_path,
+        files=(),
+        max_files=4,
+        max_total_bytes=4096,
+        retention_seconds=3600,
+        approval_reference="approval-123",
+        expires_at=expiry,
+    )
+    broker = LocalBroker(
+        settings,
+        validator=object(),
+        registry=SimpleNamespace(authorize=lambda _payload_id, _claims: spec),
+        control_private_key=PrivateKey.generate(),
+    )
+
+    class _Pending:
+        def addCallbacks(self, callback, errback):
+            self.callbacks = (callback, errback)
+            return self
+
+    def fake_send_payload(**kwargs):
+        kwargs["ready_future"].set_result(
+            "123-aardvark-adviser-absurd-adult-amulet-artist-aztec-baboon"
+        )
+        return _Pending()
+
+    monkeypatch.setattr(broker_server_module, "send_payload", fake_send_payload)
+    monkeypatch.setattr(broker_server_module.reactor, "callFromThread", lambda callback: callback())
+
+    result = broker.begin_transfer(
+        "fixture-a",
+        "a" * 32,
+        {"repository_id": "123456789", "run_id": "98765", "run_attempt": "1"},
+    )
+
+    assert result["expires_at"] <= expiry
+    assert result["transfer_expires_at"] <= expiry
+    assert result["max_ciphertext_bytes"] > 0
+
+
+def test_transfer_failure_callback_consumes_twisted_failure(tmp_path):
+    settings = _broker_settings_for_test(tmp_path)
+    broker = LocalBroker(
+        settings,
+        validator=object(),
+        registry=object(),
+        control_private_key=PrivateKey.generate(),
+    )
+    active = {"request_id": "a" * 32}
+    result = broker._transfer_failed(active, tmp_path / "missing.bundle.zip", RuntimeError("private error"))
+
+    assert result is None
+    assert active["status"] == "failed"
+    assert broker.status() == {"active": False}

@@ -12,6 +12,10 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from nacl.public import PrivateKey
+
+from .control_crypto import ControlEnvelopeError, open_response_code, seal_request
+
 
 class RunnerError(RuntimeError):
     """The CI runner could not request or receive its payload."""

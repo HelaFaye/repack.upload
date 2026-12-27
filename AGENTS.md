@@ -14,7 +14,7 @@ The repository is public. Treat every file, log, fixture, example, CI artifact, 
 2. Preserve existing branches and work. Do not reset, force-push, reclone over a working tree, rewrite another branch, or cancel a running CI job unless the user explicitly directs it.
 3. Keep changes scoped to this repository's policy/staging responsibilities. Record assumptions and unresolved policy questions rather than silently deciding them.
 4. Prefer small, testable commits. Do not claim a security property based only on a comment or documentation; add tests for the enforcement boundary.
-5. Use synthetic fixtures in CI. Never make a CI test depend on a game installation, game archive, executable, key, real trace, or a user's private storage.
+5. CI fixtures do not have to be synthetic. Synthetic fixtures are useful for hermetic unit tests, but non-synthetic fixtures are permitted only when the exact data class, purpose, source, destination, trusted runner/workflow identity, and retention are explicitly authorized and recorded. Deliver approved private payloads only through the protected local broker and encrypted Magic Wormhole path; never put them in public repository content, logs, caches, or artifacts. Do not make ordinary CI jobs depend on a user's private storage or live game installation.
 
 ## Data authorization and classification
 
@@ -79,7 +79,7 @@ Read `docs/ACCESS-PROFILE-FORMAT.md` before changing profile handling.
 
 ## Testing and review gates
 
-Use synthetic files with generated contents and clearly fake paths/addresses for the default CI suite. Non-synthetic CI payloads are permitted only when the exact data class, purpose, destination, runner/workflow identity, and retention period have been explicitly authorized and recorded. Possession of a local copy does not by itself establish permission to copy proprietary or access-controlled content to a third-party CI provider or external storage. Keep non-synthetic payloads in private external storage; never place them in this public repository, public caches, logs, or workflow artifacts. Restrict retrieval to trusted workflows and protected refs/environments; deny fork pull requests, untrusted branches, and workflows that execute unreviewed code access to payloads. Cover:
+Use hermetic CI fixtures. They do not have to be synthetic: non-synthetic fixtures are permitted only when the exact data class, purpose, source, destination, runner/workflow identity, and retention period have been explicitly authorized and recorded. Possession of a local copy does not by itself establish permission to copy proprietary or access-controlled content to a third-party CI provider or external storage. Keep non-synthetic payloads in private external storage; never place them in this public repository, public caches, logs, or workflow artifacts. Restrict retrieval to trusted workflows and protected refs/environments; deny fork pull requests, untrusted branches, and workflows that execute unreviewed code access to payloads. Cover:
 - path traversal, symlink/reparse and TOCTOU handling;
 - default-deny and allowlist behavior, including ambiguous and unsupported file types;
 - maximum file/count/size limits;

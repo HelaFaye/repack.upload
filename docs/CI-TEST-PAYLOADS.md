@@ -110,7 +110,7 @@ The authorization decision still covers the exact payload and its use in CI. Do 
 
 ## CI test strategy
 
-The default CI suite remains hermetic with generated test payloads. The protected integration suite may transfer authorized non-synthetic payloads through the broker and Magic Wormhole.
+The CI suite should remain hermetic, but its fixtures do not have to be synthetic. Non-synthetic fixtures are permitted when their exact data class, purpose, source, destination, trusted runner/workflow identity, and retention are explicitly authorized and recorded. Private payloads stay outside the public repository, caches, logs, and workflow artifacts; protected integration jobs receive them only through the local broker and encrypted Magic Wormhole transfer.
 
 Test coverage must include:
 - eight-word code allocation, wrong code, code reuse, code expiry, separate transfer expiry, and code redaction;
