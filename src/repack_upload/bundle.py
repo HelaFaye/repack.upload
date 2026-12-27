@@ -44,14 +44,62 @@ def _safe_archive_path(value: str) -> str:
 
 
 def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
+    if not isinstance(relative, str) or not relative or "\\" in relative:
+        raise BundleError("source must be a non-empty POSIX relative path")
     candidate = PurePosixPath(relative)
     if candidate.is_absolute() or any(part in {"", ".", ".."} for part in candidate.parts):
         raise BundleError("source must be a safe relative path")
 
+    flags = os.O_RDONLY
+    directory_flags = flags | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    nofollow = flags | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+        directory_flags |= os.O_BINARY
+        nofollow |= os.O_BINARY
+
+    # On POSIX, walk each component relative to an already-open directory
+    # descriptor. O_NOFOLLOW on every component closes the parent-symlink
+    # race left by checking path strings before a normal open().
+    if os.name == "posix" and os.open in getattr(os, "supports_dir_fd", set()) and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
+        root_fd = os.open(root, directory_flags)
+        current_fd = root_fd
+        try:
+            for part in candidate.parts[:-1]:
+                next_fd = os.open(part, directory_flags, dir_fd=current_fd)
+                if current_fd != root_fd:
+                    os.close(current_fd)
+                current_fd = next_fd
+            fd = os.open(candidate.parts[-1], nofollow, dir_fd=current_fd)
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode):
+                os.close(fd)
+                raise BundleError(f"source must be a regular file: {relative}")
+            return fd, opened
+        except Exception:
+            if current_fd != root_fd:
+                os.close(current_fd)
+            os.close(root_fd)
+            raise
+        finally:
+            # Keep the returned file descriptor open; directory descriptors
+            # are independent and can be closed immediately.
+            if current_fd == root_fd:
+                os.close(root_fd)
+            else:
+                try:
+                    os.close(current_fd)
+                except OSError:
+                    pass
+                try:
+                    os.close(root_fd)
+                except OSError:
+                    pass
+
+    # Conservative fallback for platforms without dir_fd/O_NOFOLLOW support.
     root_stat = os.lstat(root)
     if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
         raise BundleError("source_root must be a real directory, not a symlink")
-
     current = root
     for part in candidate.parts:
         current = current / part
@@ -61,18 +109,9 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
     before = os.lstat(current)
     if not stat.S_ISREG(before.st_mode):
         raise BundleError(f"source must be a regular file: {relative}")
-
-    flags = os.O_RDONLY
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
     fd = os.open(current, flags)
     opened = os.fstat(fd)
-    if (
-        not stat.S_ISREG(opened.st_mode)
-        or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
-    ):
+    if not stat.S_ISREG(opened.st_mode) or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
         os.close(fd)
         raise BundleError(f"source changed while opening: {relative}")
     return fd, opened
@@ -107,9 +146,10 @@ def build_bundle(
     seen_paths = set()
     for item in items:
         archive_path = _safe_archive_path(item.archive_path)
-        if archive_path in seen_paths or archive_path == "bundle-manifest.json":
+        folded_path = archive_path.casefold()
+        if folded_path in seen_paths or folded_path == "bundle-manifest.json":
             raise BundleError("duplicate or reserved archive path")
-        seen_paths.add(archive_path)
+        seen_paths.add(folded_path)
         if item.sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", item.sha256):
             raise BundleError(f"invalid configured SHA-256 for {archive_path}")
         normalized.append((item, archive_path))
