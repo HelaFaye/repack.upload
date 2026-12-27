@@ -360,7 +360,7 @@ class LocalBroker:
         if root.is_symlink() or not root.is_dir():
             raise BrokerError("staging_directory must be a real directory, not a symlink")
         os.chmod(root, 0o700)
-        pattern = re.compile(r"^\\.[0-9a-f]{32}\\.(?:bundle\\.zip|payload\\.enc)$")
+        pattern = re.compile(r"^\.[0-9a-f]{32}\.(?:bundle\.zip|payload\.enc)$")
         removed = 0
         for candidate in root.iterdir():
             if not pattern.fullmatch(candidate.name):
