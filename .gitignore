@@ -1,0 +1,9 @@
+# Local policy-controlled broker state and credentials
+broker-config.json
+payload-registry.json
+broker-control.key
+repack-upload-state.sqlite3
+repack-upload-state.sqlite3-*
+repack-upload-staging/
+*.payload.enc
+*.bundle.zip

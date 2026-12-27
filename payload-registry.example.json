@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "source_root": "/srv/repack-upload/approved-source-files",
+  "payloads": {
+    "example-test-bundle": {
+      "authorization": {
+        "approved": false,
+        "data_class": "replace-with-actual-data-class",
+        "purpose": "replace-with-approved-CI-purpose",
+        "approval_reference": "replace-with-local-approval-record",
+        "repository_id": "1506074248",
+        "workflow_ref": "HelaFaye/repack.upload/.github/workflows/payload-request.yml@refs/heads/main",
+        "encrypted_transfer_allowed": true,
+        "ci_usage_allowed": true,
+        "retention_seconds": 1800,
+        "expires_at": null
+      },
+      "files": [
+        {
+          "source": "example/input.dat",
+          "archive_path": "input/input.dat",
+          "sha256": null
+        },
+        {
+          "source": "example/metadata.json",
+          "archive_path": "metadata/metadata.json",
+          "sha256": null
+        }
+      ],
+      "max_total_bytes": 1073741824,
+      "max_files": 16
+    }
+  }
+}
