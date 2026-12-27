@@ -30,7 +30,7 @@ References: upstream [protocol/API introduction](https://magic-wormhole.readthed
 4. **Deliver the code out of band.** The receiver publishes the one-time code and minimal lease metadata to a separate authenticated coordinator. The source-side agent polls or maintains an outbound connection to this coordinator, authenticates as an enrolled source agent, and redeems only a lease assigned to that agent and payload. The coordinator carries no payload bytes and is not a file store. The code is a bearer credential: it must never appear in logs, workflow outputs, artifacts, command arguments, or public repository content.
 5. **Sender joins.** The source agent rechecks the policy decision and source identity, then joins the receiver's Wormhole session using the allocated code. Both peers use the same AppID and mailbox relay. A unique AppID prevents accidental cross-talk with unrelated Wormhole applications.
 6. **Transfer over Transit.** Negotiate Transit hints over the encrypted Wormhole record pipe, derive the Transit key from the shared Wormhole session using an application-specific purpose string, and stream the payload through the record pipe. Prefer a direct connection; fall back to the configured Transit relay when necessary. The relay sees endpoint metadata and traffic shape, not plaintext.
-7. **Verify before use.** The receiver writes to a unique private temporary file, checks exact byte length and SHA-256 against the authorized manifest, flushes and closes it, then atomically publishes it into the job's private workspace. A mismatch, missing acknowledgement, expired lease, or protocol error rejects and removes the partial file. Tests must not run against unverified or partial files.
+7. **Decrypt before use.** The source agent derives a per-payload key from the established Wormhole session with the dedicated purpose `org.helafaye.repack-upload/ci-payload/file-encryption/v1/<transfer_id>`. It encrypts the entire source into a new mode-0600 ciphertext staging file before opening Transit or sending any payload bytes. The authenticated manifest travels in the encrypted Wormhole control channel; no key is included. The receiver derives the same per-payload key, receives the ciphertext into a unique private file, verifies the exact ciphertext length/hash, then decrypts into a separate mode-0600 temporary plaintext file. Chunked ChaCha20-Poly1305 authenticates each chunk and binds it to the transfer manifest and sequence number. Verify exact plaintext length and SHA-256, flush and close, and only then atomically publish it into the job's private workspace. Any mismatch, missing acknowledgement, expired lease, or protocol error rejects and removes partial ciphertext/plaintext. Tests must not run against unverified or partial files.
 8. **Consume and clean up.** Codes are single-use. Close the Wormhole and Transit session after success, failure, timeout, or cancellation; mark the coordinator lease consumed/revoked. Delete partial plaintext on failure and remove the completed plaintext from the ephemeral workspace after the job. Cleanup is best-effort and must report failures honestly.
 
 ## The control plane is required
@@ -63,9 +63,18 @@ The upstream project says its public mailbox/transit relays are provided on a be
 
 ## Encryption and payload policy
 
-Magic Wormhole Transit encrypts the transport stream end to end. The transit relay does not receive plaintext. This meets the transport-confidentiality requirement for this peer-to-peer path; there is no public file URL and no uploaded public object.
+**File-level encryption before transfer is mandatory.** Transit encryption is an additional transport layer, not a replacement for payload encryption.
 
-Transport encryption is not the same as file-level encryption at rest. If a particular payload policy separately requires the payload bytes themselves to be encrypted before leaving the source disk (or remain encrypted after arrival), define that as a distinct envelope format and key-release policy. Do not silently add a second encryption layer, and do not claim Wormhole alone provides at-rest encryption.
+The implemented `repack_upload.payload_crypto` primitive:
+- derives a unique 32-byte key from the established Wormhole session using a purpose string scoped to the random transfer ID;
+- uses chunked ChaCha20-Poly1305 with a unique nonce per record and authenticated associated data binding each chunk to the manifest and sequence number;
+- writes a ciphertext-only staging file before Transit is opened;
+- authenticates the manifest, ciphertext size/hash, every chunk, and the final plaintext size/hash;
+- creates outputs exclusively with restrictive permissions and removes incomplete files on failure.
+
+The manifest and key never travel through the coordinator. The manifest is sent in the Wormhole-encrypted control channel; the key is independently derived by both peers and never serialized. The receiver does not expose plaintext to tests until the complete ciphertext has been received, decrypted, and verified. The transport itself is then encrypted again by Magic Wormhole Transit. The transit relay does not receive plaintext.
+
+This is encryption in transit and temporary encrypted staging. It does not automatically provide durable at-rest encryption after a plaintext file is published in the runner workspace. The runner workspace must be ephemeral and access-controlled; clean up plaintext after the job. If policy requires the payload to remain encrypted even after receipt, do not publish the plaintext file—change the test harness to consume a decrypted stream or in-memory data, subject to resource limits.
 
 The authorization decision still covers the exact payload and its use in CI. Do not bypass DRM, access controls, or third-party encryption. Possession of a local copy is not evidence that it may be copied to hosted CI.
 
@@ -96,12 +105,19 @@ Do not depend on the upstream public relays in ordinary CI tests. Use a local te
 
 ## Implementation status
 
-Not yet implemented:
-- payload registry and local policy-gated staging;
-- Magic Wormhole transport adapter and version pin;
+Implemented foundation:
+- Python package and exact Magic Wormhole runtime pin (`magic-wormhole==0.25.0`);
+- chunked file-level AEAD encryption/decryption primitive, with per-transfer Wormhole-derived keys;
+- synthetic unit tests for empty, boundary-sized, multi-chunk, wrong-key, tampering, truncation, symlink, and exclusive-output cases;
+- GitHub Actions unit-test workflow.
+
+Still not implemented:
+- payload registry and local policy-gated source selection;
+- Magic Wormhole peer/session adapter using the pinned release;
 - source-side agent and enrollment;
-- OIDC-verifying one-time coordinator;
-- GitHub Actions receiver workflow;
-- bounded integration tests and relay deployment documentation.
+- one-time control channel that delivers the code to the source agent without exposing it;
+- GitHub Actions receiver workflow and runner policy gate;
+- end-to-end tests against local mailbox and Transit relays;
+- protected non-synthetic integration workflow and relay deployment documentation.
 
 Do not report the feature as ready until both peers can complete an end-to-end encrypted transfer, the one-time control lease expires/revokes correctly, and the exact trusted workflow passes its integration checks.
