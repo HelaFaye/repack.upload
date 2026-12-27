@@ -89,7 +89,6 @@ def seal_request(broker_public_key: str, request: dict) -> str:
 
 
 def open_request(private_key: PrivateKey, encrypted_request: str) -> dict:
-    raw = _decode_key(encrypted_request, -1, "encrypted request") if False else None
     try:
         ciphertext = base64.b64decode(encrypted_request, validate=True)
         if not ciphertext or len(ciphertext) > MAX_ENVELOPE_BYTES:
