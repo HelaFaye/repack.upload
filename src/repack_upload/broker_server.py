@@ -18,6 +18,7 @@ from typing import Any
 from twisted.internet import reactor
 
 from .bundle import build_bundle
+from .control_crypto import ControlEnvelopeError, load_control_private_key, open_request, seal_response_code
 from .github_oidc import GitHubOIDCValidator, OIDCPolicy
 from .registry import PayloadRegistry, RegistryError
 from .wormhole_transfer import send_payload
@@ -38,6 +39,7 @@ class BrokerSettings:
     bind_port: int
     registry_path: Path
     staging_directory: Path
+    control_private_key_path: Path
     mailbox_relay: str
     transit_relay: str
     lease_ttl_seconds: int
@@ -79,8 +81,9 @@ class BrokerSettings:
                 raise ValueError("transit_relay must be a tcp:HOST:PORT hint")
             registry_path = Path(raw["registry_path"])
             staging_directory = Path(raw["staging_directory"])
-            if not registry_path.is_absolute() or not staging_directory.is_absolute():
-                raise ValueError("registry_path and staging_directory must be absolute")
+            control_private_key_path = Path(raw["control_private_key_path"])
+            if not registry_path.is_absolute() or not staging_directory.is_absolute() or not control_private_key_path.is_absolute():
+                raise ValueError("registry_path, staging_directory, and control_private_key_path must be absolute")
         except (KeyError, TypeError, ValueError) as exc:
             raise BrokerError(f"invalid broker configuration: {exc}") from exc
         return cls(
@@ -88,6 +91,7 @@ class BrokerSettings:
             bind_port=port,
             registry_path=registry_path,
             staging_directory=staging_directory,
+            control_private_key_path=control_private_key_path,
             mailbox_relay=mailbox_relay,
             transit_relay=transit_relay,
             lease_ttl_seconds=ttl,
@@ -96,9 +100,10 @@ class BrokerSettings:
 
 
 class LocalBroker:
-    def __init__(self, settings: BrokerSettings, *, validator=None, registry=None):
+    def __init__(self, settings: BrokerSettings, *, validator=None, registry=None, control_private_key=None):
         self.settings = settings
         self.validator = validator or GitHubOIDCValidator(settings.oidc_policy)
+        self.control_private_key = control_private_key or load_control_private_key(settings.control_private_key_path)
         self.registry = registry or PayloadRegistry(settings.registry_path)
         self._lock = threading.Lock()
         self._active: dict[str, Any] | None = None
@@ -296,18 +301,20 @@ class LocalBroker:
                 if self.headers.get_content_type() != "application/json":
                     self._respond(415, {"error": "application_json_required"})
                     return
-                auth_header = self.headers.get("Authorization", "")
-                if not auth_header.startswith("Bearer ") or len(auth_header) > 33_000:
-                    self._respond(401, {"error": "bearer_token_required"})
-                    return
                 try:
                     body = json.loads(self.rfile.read(length).decode("utf-8"))
-                    if not isinstance(body, dict) or set(body) != {"payload_id", "request_id"}:
+                    if not isinstance(body, dict) or set(body) != {"encrypted_request"}:
                         raise ValueError("invalid request")
-                    claims = broker.validator.validate(auth_header[7:])
-                    result = broker.begin_transfer(body["payload_id"], body["request_id"], claims)
+                    request = open_request(broker.control_private_key, body["encrypted_request"])
+                    claims = broker.validator.validate(request["oidc_token"])
+                    result = broker.begin_transfer(request["payload_id"], request["request_id"], claims)
+                    encrypted_code = seal_response_code(request["runner_public_key"], result.pop("code"))
+                    result["code_envelope"] = encrypted_code
                 except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
                     self._respond(400, {"error": "invalid_request"})
+                    return
+                except ControlEnvelopeError:
+                    self._respond(400, {"error": "invalid_encrypted_request"})
                     return
                 except RegistryError:
                     self._respond(403, {"error": "payload_not_authorized"})
