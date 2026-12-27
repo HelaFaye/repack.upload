@@ -76,25 +76,12 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
                 os.close(fd)
                 raise BundleError(f"source must be a regular file: {relative}")
             return fd, opened
-        except Exception:
-            if current_fd != root_fd:
-                os.close(current_fd)
-            os.close(root_fd)
-            raise
         finally:
             # Keep the returned file descriptor open; directory descriptors
             # are independent and can be closed immediately.
-            if current_fd == root_fd:
-                os.close(root_fd)
-            else:
-                try:
-                    os.close(current_fd)
-                except OSError:
-                    pass
-                try:
-                    os.close(root_fd)
-                except OSError:
-                    pass
+            if current_fd != root_fd:
+                os.close(current_fd)
+            os.close(root_fd)
 
     # Conservative fallback for platforms without dir_fd/O_NOFOLLOW support.
     root_stat = os.lstat(root)
