@@ -16,7 +16,7 @@ Use the upstream `magic-wormhole` Python implementation:
 - Bulk files use the Transit protocol. Transit prefers a direct peer-to-peer connection and falls back to a relay if direct connectivity fails.
 - Transit records use authenticated encryption and provide confidentiality, integrity, and ordering. A transit relay can observe connection metadata and terminate a connection, but cannot read or silently modify the payload records.
 - Wormhole codes are single-use rendezvous credentials. The receiver can allocate a code first (`receive --allocate`); the sender joins it with `send --code`.
-- The documented default code is two words (16 bits of entropy). Automation must request a longer code via the library's `allocate_code(length=...)` API; use at least five words and pin/test the upstream version.
+- The documented default code is two words (16 bits of entropy). Automation must request a longer code via the library's `allocate_code(length=...)` API; the implementation allocates eight words and pins the upstream version.
 
 References: upstream [protocol/API introduction](https://magic-wormhole.readthedocs.io/en/latest/introduction.html), [Transit protocol](https://magic-wormhole.readthedocs.io/en/latest/transit.html), [file-transfer protocol](https://magic-wormhole.readthedocs.io/en/latest/file-transfer-protocol.html), [CLI details](https://magic-wormhole.readthedocs.io/en/latest/using-the-cli.html), and [source repository](https://github.com/magic-wormhole/magic-wormhole).
 
@@ -73,11 +73,11 @@ This design requires the local broker and tunnel to be online when a workflow re
 
 Magic Wormhole codes are single-use, but the public mailbox service's cleanup interval is not a per-transfer expiry policy. The mailbox-server operations documentation describes pruning inactive channels after roughly ten minutes by default. Therefore:
 
-- enforce an application-level absolute lease deadline (initial target: 5 minutes);
+- enforce an application-level absolute lease deadline (initial target: 5 minutes, with a hard maximum of 10 minutes);
 - separately enforce a maximum active transfer duration and inactivity timeout;
-- close the peer sessions and revoke the coordinator lease on timeout;
+- close the peer sessions and delete the local staging state on timeout;
 - never reuse a code after success, cancellation, or uncertain transfer outcome;
-- retry by creating a new Wormhole session and code, then start from the beginning unless a separately designed and tested chunk-resume protocol is added.
+- retry from the beginning with a new GitHub workflow run attempt and a new Wormhole session/code; no chunk-resume protocol is currently implemented.
 
 The upstream project says its public mailbox/transit relays are provided on a best-effort basis and does not guarantee their performance or uptime. For production reliability, keep both endpoints configurable and support a self-hosted mailbox relay and Transit relay. Both peers must use the same mailbox relay; Transit can use configured relay hints. Test direct and relayed connectivity independently.
 
