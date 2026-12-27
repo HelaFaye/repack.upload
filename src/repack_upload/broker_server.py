@@ -8,8 +8,10 @@ import logging
 import os
 import re
 import sqlite3
-import stat
+import subprocess
 import threading
+import urllib.error
+import urllib.request
 import time
 import uuid
 from dataclasses import dataclass
@@ -46,6 +48,9 @@ class BrokerSettings:
     transit_relay: str
     lease_ttl_seconds: int
     transfer_timeout_seconds: int
+    tunnel_public_url: str | None
+    tunnel_command: tuple[str, ...]
+    tunnel_startup_timeout_seconds: int
     oidc_policy: OIDCPolicy
 
     @classmethod
@@ -89,6 +94,39 @@ class BrokerSettings:
                 raise ValueError("mailbox_relay must be a WSS URL")
             if not isinstance(transit_relay, str) or not transit_relay.startswith("tcp:"):
                 raise ValueError("transit_relay must be a tcp:HOST:PORT hint")
+            tunnel = raw.get("tunnel", {})
+            if not isinstance(tunnel, dict):
+                raise ValueError("tunnel configuration must be an object")
+            tunnel_public_url = tunnel.get("public_url")
+            tunnel_command = tunnel.get("command", [])
+            tunnel_startup_timeout = tunnel.get("startup_timeout_seconds", 60)
+            if tunnel_public_url is not None:
+                from urllib.parse import urlsplit
+                parsed_tunnel_url = urlsplit(tunnel_public_url)
+                if (
+                    not isinstance(tunnel_public_url, str)
+                    or parsed_tunnel_url.scheme != "https"
+                    or not parsed_tunnel_url.netloc
+                    or parsed_tunnel_url.username
+                    or parsed_tunnel_url.password
+                    or parsed_tunnel_url.query
+                    or parsed_tunnel_url.fragment
+                ):
+                    raise ValueError("tunnel.public_url must be a clean HTTPS URL")
+                tunnel_public_url = tunnel_public_url.rstrip("/")
+            if (
+                not isinstance(tunnel_command, list)
+                or any(not isinstance(arg, str) or not arg for arg in tunnel_command)
+            ):
+                raise ValueError("tunnel.command must be an argv array of non-empty strings")
+            if tunnel_command and not tunnel_public_url:
+                raise ValueError("tunnel.public_url is required when tunnel.command is configured")
+            if (
+                isinstance(tunnel_startup_timeout, bool)
+                or not isinstance(tunnel_startup_timeout, int)
+                or not 5 <= tunnel_startup_timeout <= 300
+            ):
+                raise ValueError("tunnel.startup_timeout_seconds must be between 5 and 300")
             registry_path = Path(raw["registry_path"])
             staging_directory = Path(raw["staging_directory"])
             control_private_key_path = Path(raw["control_private_key_path"])
@@ -108,6 +146,9 @@ class BrokerSettings:
             transit_relay=transit_relay,
             lease_ttl_seconds=ttl,
             transfer_timeout_seconds=transfer_timeout,
+            tunnel_public_url=tunnel_public_url,
+            tunnel_command=tuple(tunnel_command),
+            tunnel_startup_timeout_seconds=tunnel_startup_timeout,
             oidc_policy=policy,
         )
 
@@ -122,6 +163,7 @@ class LocalBroker:
         self._active: dict[str, Any] | None = None
         self._server: ThreadingHTTPServer | None = None
         self._server_thread: threading.Thread | None = None
+        self._tunnel_process: subprocess.Popen | None = None
 
     def _record_request(self, request_id: str, payload_id: str, claims: dict):
         path = self.settings.state_path
@@ -402,7 +444,59 @@ class LocalBroker:
             self.settings.bind_port,
         )
 
+    def start_tunnel(self):
+        """Start the configured reverse tunnel and verify public health."""
+        if not self.settings.tunnel_command:
+            return
+        if self._server is None:
+            raise BrokerError("start the local HTTP endpoint before the reverse tunnel")
+        if self._tunnel_process is not None:
+            raise BrokerError("reverse tunnel is already running")
+
+        try:
+            self._tunnel_process = subprocess.Popen(
+                list(self.settings.tunnel_command),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=os.environ.copy(),
+                close_fds=True,
+                start_new_session=(os.name == "posix"),
+            )
+        except OSError as exc:
+            raise BrokerError("could not start the configured reverse tunnel") from exc
+
+        health_url = self.settings.tunnel_public_url + "/healthz"
+        deadline = time.monotonic() + self.settings.tunnel_startup_timeout_seconds
+        while time.monotonic() < deadline:
+            if self._tunnel_process.poll() is not None:
+                raise BrokerError("reverse tunnel process exited before becoming healthy")
+            try:
+                request = urllib.request.Request(
+                    health_url,
+                    headers={"Cache-Control": "no-store", "Accept": "text/plain"},
+                )
+                with urllib.request.urlopen(request, timeout=2) as response:
+                    if response.status == 204:
+                        _LOG.info("configured HTTPS tunnel is reachable")
+                        return
+            except (OSError, urllib.error.URLError, TimeoutError):
+                time.sleep(0.5)
+        raise BrokerError("reverse tunnel did not become reachable before startup timeout")
+
+    def _stop_tunnel(self):
+        process, self._tunnel_process = self._tunnel_process, None
+        if process is None or process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
     def stop_http(self):
+        self._stop_tunnel()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
@@ -418,6 +512,7 @@ def run_broker(config_path: str | Path):
 
     def start():
         broker.start_http()
+        broker.start_tunnel()
 
     reactor.callWhenRunning(start)
     try:
