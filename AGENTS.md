@@ -71,11 +71,11 @@ Read `docs/ACCESS-PROFILE-FORMAT.md` before changing profile handling.
 
 - Use unique per-job staging directories with restrictive permissions. Do not share writable temp directories across jobs or users.
 - Keep staged plaintext local and short-lived. Encrypt approved payloads before remote transfer; use authenticated encryption and verify integrity after decrypting.
-- Publicly reachable URLs are permitted only for authenticated-encryption ciphertext, never plaintext. Use short-lived, narrowly scoped expiring links (or a brokered stream), immutable object identity, no bucket listing, and explicit retention/deletion. Treat each URL as a bearer secret: redact it from logs and outputs. Obtain decryption capability separately through an authenticated, least-privilege channel; never place the key or an unwrapped data key in the URL.
+- Publicly reachable HTTP URLs may carry authenticated-encryption ciphertext only, never plaintext. The preferred CI data plane is Magic Wormhole: it does not publish a download URL; it establishes a one-time code-based session and carries end-to-end encrypted Transit records. Do not describe a Wormhole code as a URL or promise a URL TTL. Deliver the code through a separate authenticated, one-time control channel; never log it or place it in workflow output/artifacts. Enforce a job-scoped absolute deadline and revoke/close failed or completed sessions.
 - Apply a configurable maximum object size, file count, total staged bytes, and retention interval before upload begins.
 - On success, failure, cancellation, or process restart, remove temporary plaintext and abandoned transfer state on a best-effort basis. A cleanup failure must be visible and must not be reported as successful cleanup.
 - Do not log file contents, keys, tokens, full sensitive paths, raw access profiles, or signed URLs. Redact errors and diagnostics at the logging boundary.
-- A transfer manifest must distinguish source hash, encrypted-object hash, placeholder status, policy decision, destination, and expiry. Never treat ciphertext hash as proof that the plaintext was authorized.
+- A transfer manifest must distinguish source hash, transport-encryption status, placeholder status, policy decision, approved destination/workflow, and lease expiry. For Magic Wormhole, record the session/code identifier only as a non-secret correlation ID; never persist the code itself. Never treat successful encryption or a hash as proof that the plaintext was authorized.
 
 ## Testing and review gates
 
@@ -90,7 +90,7 @@ Use synthetic files with generated contents and clearly fake paths/addresses for
 - profile-version rejection, truncation/sampling flags, precision handling, address redaction, source mismatch and incomplete mapping;
 - no source mutation during plan or dry-run operations.
 
-Public CI artifacts must contain only synthetic data and non-sensitive diagnostics. Authorized non-synthetic CI payloads may be fetched at runtime from external storage through a short-lived, narrowly scoped URL or transfer lease, but the externally reachable object must contain ciphertext only. Decrypt only in the trusted job's ephemeral workspace after separate authorization for key release. Do not publish a real profile, title file, plaintext stage, encryption key, access token, signed URL, or private transfer URL as a workflow artifact.
+Public CI artifacts must contain only synthetic data and non-sensitive diagnostics. Authorized non-synthetic CI payloads may be transferred to a trusted runner through Magic Wormhole after a policy decision and workflow-identity check. The code must travel only through a separate authenticated one-time control channel, never through logs, workflow outputs, or artifacts. Magic Wormhole's Transit layer provides transport encryption; any additional file-level encryption requirement must be explicit in the payload policy and use a separate key-management path. Do not publish a real profile, title file, plaintext stage, encryption key, access token, Wormhole code, signed URL, or private transfer URL as a workflow artifact.
 
 ## Completion report
 
