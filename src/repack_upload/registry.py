@@ -25,6 +25,7 @@ class PayloadSpec:
     approval_reference: str
     max_total_bytes: int
     max_files: int
+    retention_seconds: int
     allowed_repository_id: str
     allowed_workflow_ref: str
     expires_at: int | None
@@ -112,6 +113,7 @@ class PayloadRegistry:
             approval_reference=auth["approval_reference"],
             max_total_bytes=max_total_bytes,
             max_files=max_files,
+            retention_seconds=retention,
             allowed_repository_id=auth["repository_id"],
             allowed_workflow_ref=auth["workflow_ref"],
             expires_at=expires_at,
