@@ -72,9 +72,17 @@ The OIDC identity policy must remain narrowly bound to this repository, owner, e
 
 GitHub's OIDC `workflow_sha` claim identifies the commit SHA for the workflow file. The broker requires one or more exact 40-character lowercase values and fails closed on an empty or malformed list. <Cite ref="turn773551search1"/>
 
-After this workflow has reached protected `main`, dispatch it once with no enabled payload (or allow the request step to fail because the broker URL is not yet configured). The workflow's **Identify protected workflow revision** step prints only `github.workflow_sha`; it does not request or print an OIDC token. Copy that SHA into the local config's `oidc.workflow_shas` list. Do not pin the PR head or guess based on a different branch.
+GitHub requires a `workflow_dispatch` workflow file to exist on the default branch before that event can run. It also creates an Environment automatically when a workflow references a missing Environment, but that automatically created Environment has no protection rules. Configure the `payload-access` Environment and its branch/reviewer protections in Section 6 **before** the first run. See [GitHub workflow_dispatch requirements](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) and [GitHub Environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
 
-Re-run the local preflight after editing the pin. If the protected workflow file changes later, review the new workflow revision and update the private broker allowlist before enabling access.
+This means the live-test sequence has a deliberate fail-closed bootstrap merge:
+
+1. Review the PR and require its exact-head push and PR CI to pass.
+2. Before merging, create and protect `payload-access`, but do not add `REPACK_UPLOAD_BROKER_URL` yet. Keep the local example registry unapproved (`approved: false`) and do not start the broker.
+3. Merge the scaffold to `main` only after that review. It is safe to bootstrap because, without the broker URL variable, the workflow exits before invoking the receiver client; no OIDC token is requested and no broker/network transfer is attempted.
+4. Dispatch the workflow on `main`, approve the Environment job, provide a harmless placeholder payload ID, and copy the SHA printed by **Identify protected workflow revision**. That step prints only `github.workflow_sha`; it does not request or print an OIDC token.
+5. Put that SHA into the local config's `oidc.workflow_shas` list. Run preflight. Only after the key, registry, relay/tunnel, and Environment checks are ready should you add `REPACK_UPLOAD_BROKER_URL` (plus the public key and relay variables) and explicitly approve a payload.
+
+Do not pin the PR head or guess based on a different branch. If the protected workflow file changes later, review the new workflow revision and update the private broker allowlist before enabling access again.
 
 ## 4. Create the private payload registry
 
@@ -139,6 +147,7 @@ After the tunnel is running, check its public HTTPS health endpoint:
 
 Configure the `payload-access` Environment in repository settings:
 
+- create this Environment before any workflow run; do not rely on GitHub's automatic Environment creation;
 - add required reviewers;
 - restrict deployment branches to `main`;
 - retain branch protection for `main` and require reviewed changes;
