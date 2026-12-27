@@ -33,21 +33,29 @@ References: upstream [protocol/API introduction](https://magic-wormhole.readthed
 7. **Decrypt before use.** The source agent derives a per-payload key from the established Wormhole session with the dedicated purpose `org.helafaye.repack-upload/ci-payload/file-encryption/v1/<transfer_id>`. It encrypts the entire source into a new mode-0600 ciphertext staging file before opening Transit or sending any payload bytes. The authenticated manifest travels in the encrypted Wormhole control channel; no key is included. The receiver derives the same per-payload key, receives the ciphertext into a unique private file, verifies the exact ciphertext length/hash, then decrypts into a separate mode-0600 temporary plaintext file. Chunked ChaCha20-Poly1305 authenticates each chunk and binds it to the transfer manifest and sequence number. Verify exact plaintext length and SHA-256, flush and close, and only then atomically publish it into the job's private workspace. Any mismatch, missing acknowledgement, expired lease, or protocol error rejects and removes partial ciphertext/plaintext. Tests must not run against unverified or partial files.
 8. **Consume and clean up.** Codes are single-use. Close the Wormhole and Transit session after success, failure, timeout, or cancellation; mark the coordinator lease consumed/revoked. Delete partial plaintext on failure and remove the completed plaintext from the ephemeral workspace after the job. Cleanup is best-effort and must report failures honestly.
 
-## The control plane is required
+## Automated code handoff through GitHub Actions Secrets
 
-The code is not an HTTP URL and Magic Wormhole intentionally requires an out-of-band code exchange. That means fully unattended CI needs a small control-plane component; we must not pretend the Wormhole mailbox itself can tell the source agent which CI run is authorized to receive a payload.
+No separate hosted broker is required for the first implementation. The source-side agent can use the GitHub Actions Secrets API as a short-lived control channel. GitHub stores only the one-time Wormhole code, encrypted to GitHub's repository public key; it never receives payload bytes, the per-payload encryption key, or a plaintext manifest.
 
-The coordinator's contract is deliberately narrow:
+1. The source agent performs local policy authorization, creates a Magic Wormhole sender session, calls `allocate_code(length=8)`, and retains that same live Wormhole object for the transfer.
+2. The agent obtains the repository Actions public key and uses libsodium sealed-box encryption (PyNaCl) to set one fixed repository secret, `REPUPLOAD_WORMHOLE_CODE`, through the GitHub REST API. The cleartext code exists only in source-agent memory and the runner's step environment.
+3. The agent dispatches `.github/workflows/payload-receiver.yml` on the protected `main` ref with only a payload ID and random transfer ID. The workflow is `workflow_dispatch`-only, permits the repository owner as the dispatch actor, and is serialized with a single-transfer concurrency group. It never accepts an arbitrary branch or code as workflow input.
+4. The receiver step reads the fixed secret into memory, calls `set_code()`, and waits for the source peer. It must not print the environment or pass the code as a command-line argument.
+5. Once the source observes successful Wormhole peer verification, it deletes `REPUPLOAD_WORMHOLE_CODE` through the GitHub REST API. The code has already been consumed by the one-time session. The source agent also deletes the secret on timeout or failure and retries cleanup on its next startup if the previous process was interrupted.
+6. The source and receiver perform file-level encryption, manifest validation, Transit transfer, decryption and hash checks as specified above.
 
-- CI authenticates with OIDC. The source agent authenticates with a locally stored enrollment credential (or mutual TLS).
-- CI requests a payload ID; the coordinator checks workflow identity, payload authorization, source-agent assignment, quotas, and retention.
-- CI registers one Wormhole code for one payload and one run. The coordinator returns it only to the assigned source agent, over the authenticated channel.
-- The lease has a short absolute TTL (initial target: 5 minutes, hard maximum configurable), one redemption, one payload, one receiver, and one run attempt.
-- Expiry, revocation, and consumption are enforced by the coordinator, even if the upstream mailbox retains inactive messages for its own cleanup interval.
-- The coordinator stores only short-lived control metadata and the code while the lease is pending. It never receives file bytes, payload plaintext, payload encryption keys, raw profiles, or source paths. Do not log the code.
-- If no coordinator is configured, support a manual mode for local testing that prints the code only to an interactive terminal and requires the operator to pass it privately to the peer. Manual mode is not the unattended CI path.
+The source agent needs a narrowly scoped GitHub credential held locally in the OS keyring (or another OS-protected secret store) with permission to write Actions secrets and dispatch the dedicated workflow. Do not put this credential in Git, workflow inputs, or runner secrets. Prefer a dedicated GitHub App installation token where practical; a fine-grained PAT is an acceptable initial development option. The Actions workflow itself needs only `contents: read` and access to the fixed repository secret; it does not need to write repository secrets.
 
-The coordinator transport/backend is not selected or implemented yet. Do not assume AWS, S3, a GitHub artifact, a public issue, or any other provider as the control channel without a separate decision. Keep the coordinator API small enough that it can be self-hosted or backed by a later provider adapter.
+Security constraints:
+- The workflow runs only from protected `main`, only for the repository owner actor, and only for `workflow_dispatch`; fork PRs and arbitrary PR branches cannot access the code.
+- The only secret reference is the fixed `REPUPLOAD_WORMHOLE_CODE` name. Do not accept a user-selected secret name or dynamically index the `secrets` context.
+- Enforce one active transfer per repository. The source agent must hold a local lock for the full lifecycle; workflow concurrency is a second guard, not a substitute for the local lock.
+- Enforce an application-level absolute lease deadline (initial target: 10 minutes, configurable within a strict maximum). If the receiver is not verified before expiry, close the Wormhole session and delete the secret. A queued workflow must not cause the source agent to reuse the old code.
+- Delete the secret after peer verification and on every failure/timeout path. Because GitHub secrets have no per-secret TTL, startup recovery must remove any leftover fixed-name secret before creating a new transfer.
+- Redact the code from logs, exceptions, traces, shell arguments, workflow outputs, and artifacts. Avoid shell tracing around the receive step.
+- The workflow must check the actor and ref at job entry and fail closed on any mismatch. Protect `main` with normal repository branch protections and review requirements.
+
+This control channel is intentionally GitHub-specific but does not couple the payload data plane to GitHub: Magic Wormhole still carries the file-encrypted bytes directly or through its Transit relay. A future multi-source or non-GitHub integration can add a different code-delivery adapter without changing the payload encryption format.
 
 ## Expiry and reliability
 
