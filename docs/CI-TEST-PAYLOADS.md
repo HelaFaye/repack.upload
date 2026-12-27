@@ -1,74 +1,107 @@
 # Private CI test-payload delivery
 
-**Status:** architecture and policy contract; runtime implementation is not present yet.
+**Status:** Magic Wormhole is the selected data-plane design. The code-based transport contract is documented here; the source-side agent, one-time code broker, and CI integration are not implemented yet.
 
 ## Goal
 
-Allow a trusted CI job to obtain an authorized test payload without committing it to this public repository, publishing it as a workflow artifact, or keeping a long-lived download credential in GitHub Actions secrets. For this transfer path, encryption is mandatory: publicly reachable URLs may serve ciphertext, never plaintext. The link and the decryption capability are separate credentials.
+Let trusted CI runners receive approved test payloads from the user's source machine without committing the payload to this public repository, publishing plaintext as a CI artifact, or using an unbounded public download URL.
 
-A payload may be non-synthetic. Non-synthetic use is an explicit, auditable exception, not a default authorization. The applicable authorization must cover encrypted upload to the selected destination and the intended CI use after decryption. This document does not grant rights to copy or distribute any particular file.
+A payload may be non-synthetic. Non-synthetic use is an explicit, auditable authorization for the exact file class, purpose, source, destination, CI workflow, and retention. Encryption does not create permission to copy or distribute a file.
 
-## Trust and authorization boundary
+## Why Magic Wormhole
 
-A payload registration must record all of the following before it can be staged:
+Use the upstream `magic-wormhole` Python implementation:
 
-- exact payload identity and content class;
-- documented authority for this exact payload to be uploaded in encrypted form to the selected external storage provider and decrypted for the approved CI purpose; plaintext upload is not permitted by this workflow;
-- permitted purpose, repository, workflow, destination, and retention;
-- plaintext size and SHA-256, encrypted-object size and SHA-256;
-- encryption-key identifier/version (never key material);
-- policy decision and the person or process authorizing the registration.
+- The peers establish a shared secret using the Wormhole code and PAKE protocol. The mailbox server relays encrypted rendezvous/control messages; it does not learn the shared secret.
+- Bulk files use the Transit protocol. Transit prefers a direct peer-to-peer connection and falls back to a relay if direct connectivity fails.
+- Transit records use authenticated encryption and provide confidentiality, integrity, and ordering. A transit relay can observe connection metadata and terminate a connection, but cannot read or silently modify the payload records.
+- Wormhole codes are single-use rendezvous credentials. The receiver can allocate a code first (`receive --allocate`); the sender joins it with `send --code`.
+- The documented default code is two words (16 bits of entropy). Automation must request a longer code via the library's `allocate_code(length=...)` API; use at least five words and pin/test the upstream version.
 
-Possession of a local file, including a locally installed game, is not by itself proof that the file may be copied to hosted CI or third-party storage. Where permission is unclear, deny registration. This tool must not bypass DRM, platform access controls, or third-party encryption. Its decrypt operation is for payloads encrypted by this tool or an explicitly supported, authorized envelope format.
+References: upstream [protocol/API introduction](https://magic-wormhole.readthedocs.io/en/latest/introduction.html), [Transit protocol](https://magic-wormhole.readthedocs.io/en/latest/transit.html), [file-transfer protocol](https://magic-wormhole.readthedocs.io/en/latest/file-transfer-protocol.html), [CLI details](https://magic-wormhole.readthedocs.io/en/latest/using-the-cli.html), and [source repository](https://github.com/magic-wormhole/magic-wormhole).
 
-The public GitHub repository contains code, schemas, and synthetic general-purpose fixtures only. Authorized non-synthetic payload ciphertext may live in external object storage and may be exposed through short-lived public URLs when the authorization specifically permits encrypted public hosting. Plaintext manifests and plaintext payloads remain outside public storage. Neither plaintext nor decryption material may appear in Git history, public caches, Actions artifacts, logs, or pull-request outputs.
+**Important distinction:** Magic Wormhole does not produce an HTTP download URL or host a persistent file for later download. It creates a short-lived code-based session between two live endpoints. Do not describe a Wormhole code as a URL or claim it has an object-store URL TTL.
 
-## Proposed transfer flow
+## Data-plane flow
 
-1. **Register locally.** Resolve a selected file beneath an explicitly approved root; reject path escapes, symlinks/reparse points, special files, races, and unsupported link counts. Enforce configured file and total-size limits. Evaluate the data-class and destination policy before reading bytes.
-2. **Fingerprint and encrypt.** Compute plaintext SHA-256 and length. Encrypt with a vetted AEAD implementation using a fresh data-encryption key and nonce. Bind payload ID, format version, plaintext digest, and policy ID as authenticated metadata. Wrap the data key with an external KMS/HSM or secret-management provider; never store the unwrapped key beside ciphertext.
-3. **Upload ciphertext.** Upload only ciphertext to external object storage under an immutable content/version ID. A publicly reachable URL is allowed only for that ciphertext and only as a short-lived, narrowly scoped link; disable listing and never publish plaintext or key material. A private bucket plus presigned GET is preferred, but the protocol must also support a public endpoint when the authorization permits encrypted public hosting. Verify remote object length and ciphertext digest. Store only non-sensitive manifest fields needed for retrieval.
-4. **Authenticate the runner.** A dedicated CI job requests a GitHub Actions OIDC token with a fixed audience. The broker validates signature, issuer, audience, time claims, and the configured trust policy. Authorization is based on immutable repository identity where available, plus the exact allowed workflow identity, workflow revision, protected ref/environment, event type, run ID, and run attempt. A display name or repository name alone is not sufficient.
-5. **Issue an expiring download link.** The broker authorizes only a specific payload ID and immutable object digest for that run. It returns a narrowly scoped HTTPS GET URL or broker-mediated stream with a short expiry (initial target: 5 minutes, configurable within a strict maximum). The link can be externally reachable because the object is ciphertext; it is still a bearer secret and must be masked and omitted from logs, shell tracing, command arguments, workflow outputs, and artifacts. The link has no list, write, delete, or cross-payload capability.
-6. **Deliver the decryption capability separately.** Do not put a data key in the URL. Prefer workload-identity-based KMS unwrap with an encryption context binding the payload and run, or have the broker return a short-lived wrapped-key envelope over the authenticated TLS channel. The object URL and key-release operation must be separately authorized.
-7. **Verify and decrypt in the runner.** Download to an isolated per-job directory, verify ciphertext length and SHA-256, authenticate/decrypt, then verify plaintext length and SHA-256 before exposing the file to tests. Reject partial, tampered, expired, mismatched, or unsupported payloads. Never use a decrypted file if any check fails.
-8. **Clean up.** Keep plaintext only in the job's ephemeral workspace, apply restrictive permissions, and remove it on success, failure, cancellation, and normal shutdown on a best-effort basis. Report cleanup failure without claiming secure erasure.
+1. **Authorize locally.** Resolve the selected source beneath an explicitly approved root. Reject path escapes, symlinks/reparse points, special files, races, and unsupported link counts. Evaluate policy before reading bytes. Record the exact source size and SHA-256.
+2. **CI authenticates.** The protected CI job obtains a GitHub Actions OIDC token. The coordinator validates the token and an explicit trust policy: repository identity, workflow path/revision, protected ref/environment, event type, run ID, and run attempt. Fork PRs and untrusted events are denied.
+3. **CI allocates a receiver-first Wormhole.** The runner creates a Magic Wormhole session using a repack.upload-specific AppID, allocates a long code (at least five words), and starts its receiver. Do not parse CLI human output: upstream explicitly states that CLI output is not guaranteed to be machine-readable. Use the Python API for code allocation and session lifecycle.
+4. **Deliver the code out of band.** The receiver publishes the one-time code and minimal lease metadata to a separate authenticated coordinator. The source-side agent polls or maintains an outbound connection to this coordinator, authenticates as an enrolled source agent, and redeems only a lease assigned to that agent and payload. The coordinator carries no payload bytes and is not a file store. The code is a bearer credential: it must never appear in logs, workflow outputs, artifacts, command arguments, or public repository content.
+5. **Sender joins.** The source agent rechecks the policy decision and source identity, then joins the receiver's Wormhole session using the allocated code. Both peers use the same AppID and mailbox relay. A unique AppID prevents accidental cross-talk with unrelated Wormhole applications.
+6. **Transfer over Transit.** Negotiate Transit hints over the encrypted Wormhole record pipe, derive the Transit key from the shared Wormhole session using an application-specific purpose string, and stream the payload through the record pipe. Prefer a direct connection; fall back to the configured Transit relay when necessary. The relay sees endpoint metadata and traffic shape, not plaintext.
+7. **Verify before use.** The receiver writes to a unique private temporary file, checks exact byte length and SHA-256 against the authorized manifest, flushes and closes it, then atomically publishes it into the job's private workspace. A mismatch, missing acknowledgement, expired lease, or protocol error rejects and removes the partial file. Tests must not run against unverified or partial files.
+8. **Consume and clean up.** Codes are single-use. Close the Wormhole and Transit session after success, failure, timeout, or cancellation; mark the coordinator lease consumed/revoked. Delete partial plaintext on failure and remove the completed plaintext from the ephemeral workspace after the job. Cleanup is best-effort and must report failures honestly.
 
-A provider-native presigned URL is normally reusable until its expiry. Do not call it one-time. If one-time redemption or immediate revocation is required, use a broker that streams the object after atomically consuming a lease; a redirect to a presigned URL does not provide one-time semantics. In every case, the object returned by the URL remains ciphertext only. Expiry applies to starting a new download and may not terminate a transfer already in progress.
+## The control plane is required
+
+The code is not an HTTP URL and Magic Wormhole intentionally requires an out-of-band code exchange. That means fully unattended CI needs a small control-plane component; we must not pretend the Wormhole mailbox itself can tell the source agent which CI run is authorized to receive a payload.
+
+The coordinator's contract is deliberately narrow:
+
+- CI authenticates with OIDC. The source agent authenticates with a locally stored enrollment credential (or mutual TLS).
+- CI requests a payload ID; the coordinator checks workflow identity, payload authorization, source-agent assignment, quotas, and retention.
+- CI registers one Wormhole code for one payload and one run. The coordinator returns it only to the assigned source agent, over the authenticated channel.
+- The lease has a short absolute TTL (initial target: 5 minutes, hard maximum configurable), one redemption, one payload, one receiver, and one run attempt.
+- Expiry, revocation, and consumption are enforced by the coordinator, even if the upstream mailbox retains inactive messages for its own cleanup interval.
+- The coordinator stores only short-lived control metadata and the code while the lease is pending. It never receives file bytes, payload plaintext, payload encryption keys, raw profiles, or source paths. Do not log the code.
+- If no coordinator is configured, support a manual mode for local testing that prints the code only to an interactive terminal and requires the operator to pass it privately to the peer. Manual mode is not the unattended CI path.
+
+The coordinator transport/backend is not selected or implemented yet. Do not assume AWS, S3, a GitHub artifact, a public issue, or any other provider as the control channel without a separate decision. Keep the coordinator API small enough that it can be self-hosted or backed by a later provider adapter.
+
+## Expiry and reliability
+
+Magic Wormhole codes are single-use, but the public mailbox service's cleanup interval is not a per-transfer expiry policy. The mailbox-server operations documentation describes pruning inactive channels after roughly ten minutes by default. Therefore:
+
+- enforce an application-level absolute lease deadline (initial target: 5 minutes);
+- separately enforce a maximum active transfer duration and inactivity timeout;
+- close the peer sessions and revoke the coordinator lease on timeout;
+- never reuse a code after success, cancellation, or uncertain transfer outcome;
+- retry by creating a new Wormhole session and code, then start from the beginning unless a separately designed and tested chunk-resume protocol is added.
+
+The upstream project says its public mailbox/transit relays are provided on a best-effort basis and does not guarantee their performance or uptime. For production reliability, keep both endpoints configurable and support a self-hosted mailbox relay and Transit relay. Both peers must use the same mailbox relay; Transit can use configured relay hints. Test direct and relayed connectivity independently.
+
+## Encryption and payload policy
+
+Magic Wormhole Transit encrypts the transport stream end to end. The transit relay does not receive plaintext. This meets the transport-confidentiality requirement for this peer-to-peer path; there is no public file URL and no uploaded public object.
+
+Transport encryption is not the same as file-level encryption at rest. If a particular payload policy separately requires the payload bytes themselves to be encrypted before leaving the source disk (or remain encrypted after arrival), define that as a distinct envelope format and key-release policy. Do not silently add a second encryption layer, and do not claim Wormhole alone provides at-rest encryption.
+
+The authorization decision still covers the exact payload and its use in CI. Do not bypass DRM, access controls, or third-party encryption. Possession of a local copy is not evidence that it may be copied to hosted CI.
 
 ## GitHub Actions trust policy
 
-The payload-download job is separate from ordinary public CI and is disabled by default for pull-request events.
-
-- Grant `id-token: write` only to the single download job; grant no broader `GITHUB_TOKEN` permissions than necessary.
-- Require a protected GitHub Environment with reviewer approval for non-synthetic payloads.
-- Pin trust to the repository's immutable ID, a specific workflow path and reviewed workflow revision, an allowed protected ref/environment, and explicit event types. Validate `workflow_sha`, `workflow_ref`, `repository_id`, `repository_visibility`, `ref`, `event_name`, `run_id`, and `run_attempt` as appropriate.
-- Deny fork pull requests, Dependabot events, `pull_request_target`, arbitrary dispatch callers, unreviewed branches, and jobs that check out or execute untrusted code before payload authorization.
-- A job that decrypts a non-synthetic payload must not execute untrusted pull-request code while the plaintext or decryption capability is present. If a candidate revision needs testing against restricted data, require explicit maintainer approval and a workflow design that does not let untrusted candidate code access the payload or network; otherwise run that test only on a trusted, reviewed revision.
-- Use a separate protected environment for these jobs. Do not assume fork restrictions protect secrets from same-repository branches or compromised workflow code.
-
-GitHub OIDC supplies short-lived workflow identity tokens; the broker must validate them and enforce its own allowlist. OIDC authentication is not, by itself, authorization for every workflow in the repository.
-
-## Expiry and limits
-
-Initial defaults to implement and test:
-
-- lease lifetime: 5 minutes, with a hard configurable cap;
-- one payload ID and one object version per lease;
-- HTTPS GET only; no bucket listing or write scope;
-- maximum payload bytes, total bytes per job, file count, active leases per run, and concurrent downloads;
-- immutable object identity and digest pinning;
-- server-side revocation and audit events that never contain the URL or key;
-- fail closed for missing/unknown policy, incomplete identity claims, unknown workflow revisions, clock skew, digest mismatch, or storage/KMS errors.
-
-A download that begins before a presigned URL expires may continue after the expiry time, depending on the provider. Expiry prevents a new request; it does not necessarily terminate an in-progress transfer.
+- Grant `id-token: write` only to the dedicated payload-receive job.
+- Use a protected GitHub Environment for non-synthetic payload access.
+- Validate repository ID, workflow identity/revision, ref, event type, environment, run ID, and run attempt as applicable.
+- Deny fork pull requests, Dependabot events, `pull_request_target`, unreviewed branches, and workflows that execute untrusted code before payload access.
+- Do not execute untrusted pull-request code while plaintext or the Wormhole code is available. If a candidate revision needs testing against restricted data, require explicit maintainer approval and isolate data access from candidate-controlled code.
+- Give the job only the minimum token permissions required for OIDC and non-sensitive status reporting.
+- Do not publish real payloads, partial transfers, plaintext stages, Wormhole codes, or broker credentials as workflow artifacts or logs.
 
 ## CI test strategy
 
-The default CI suite remains synthetic and hermetic. A separate opt-in integration suite uses non-synthetic payloads only through the protected lease flow above. The integration tests must cover valid and denied workflow claims, expiry, revocation, replay behavior, object substitution, ciphertext corruption, AEAD authentication failure, plaintext digest mismatch, quota enforcement, cancellation, and cleanup failure. Test the broker and storage adapter with local fakes in ordinary CI; test the real provider only in an explicitly enabled protected environment.
+The default CI suite remains hermetic with generated test payloads. The protected integration suite may transfer authorized non-synthetic payloads through the broker and Magic Wormhole.
 
-Never make ordinary pull-request CI depend on private credentials or non-synthetic data.
+Test coverage must include:
+- longer code allocation, wrong code, code reuse, expired lease, and code redaction;
+- OIDC claim allow/deny matrix, wrong source agent, wrong payload assignment, revoked/consumed lease, and run-attempt mismatch;
+- direct connection and transit-relay fallback;
+- corrupted/truncated/reordered records, exact length/hash mismatch, and receiver acknowledgement failure;
+- receiver cancellation, sender disappearance, connection interruption, whole-transfer retry with a new code, and timeout enforcement;
+- path traversal/symlink/reparse/TOCTOU selection, maximum file/byte quotas, atomic publication, and cleanup failures;
+- no payload bytes, plaintext, code, or credentials in public workflow artifacts/logs.
 
-## Provider integration still to choose
+Do not depend on the upstream public relays in ordinary CI tests. Use a local test mailbox server and Transit relay where practical, or mocked adapters for unit tests. Run a small protected end-to-end test only after the coordinator and source-agent enrollment flow is implemented.
 
-The storage and key-management adapters are not implemented. A backend must support private immutable objects, short-lived read authorization, object digest verification, and a separate key-release or unwrap path. S3-compatible storage can cover several providers, but OIDC federation and key management differ between them. Do not advertise end-to-end support until a concrete provider adapter and its trust policy have passed integration tests.
+## Implementation status
+
+Not yet implemented:
+- payload registry and local policy-gated staging;
+- Magic Wormhole transport adapter and version pin;
+- source-side agent and enrollment;
+- OIDC-verifying one-time coordinator;
+- GitHub Actions receiver workflow;
+- bounded integration tests and relay deployment documentation.
+
+Do not report the feature as ready until both peers can complete an end-to-end encrypted transfer, the one-time control lease expires/revokes correctly, and the exact trusted workflow passes its integration checks.
