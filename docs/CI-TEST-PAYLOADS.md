@@ -33,29 +33,41 @@ References: upstream [protocol/API introduction](https://magic-wormhole.readthed
 7. **Decrypt before use.** The source agent derives a per-payload key from the established Wormhole session with the dedicated purpose `org.helafaye.repack-upload/ci-payload/file-encryption/v1/<transfer_id>`. It encrypts the entire source into a new mode-0600 ciphertext staging file before opening Transit or sending any payload bytes. The authenticated manifest travels in the encrypted Wormhole control channel; no key is included. The receiver derives the same per-payload key, receives the ciphertext into a unique private file, verifies the exact ciphertext length/hash, then decrypts into a separate mode-0600 temporary plaintext file. Chunked ChaCha20-Poly1305 authenticates each chunk and binds it to the transfer manifest and sequence number. Verify exact plaintext length and SHA-256, flush and close, and only then atomically publish it into the job's private workspace. Any mismatch, missing acknowledgement, expired lease, or protocol error rejects and removes partial ciphertext/plaintext. Tests must not run against unverified or partial files.
 8. **Consume and clean up.** Codes are single-use. Close the Wormhole and Transit session after success, failure, timeout, or cancellation; mark the coordinator lease consumed/revoked. Delete partial plaintext on failure and remove the completed plaintext from the ephemeral workspace after the job. Cleanup is best-effort and must report failures honestly.
 
-## Automated code handoff through GitHub Actions Secrets
+## Local broker and encrypted control plane
 
-No separate hosted broker is required for the first implementation. The source-side agent can use the GitHub Actions Secrets API as a short-lived control channel. GitHub stores only the one-time Wormhole code, encrypted to GitHub's repository public key; it never receives payload bytes, the per-payload encryption key, or a plaintext manifest.
+Run the source-side broker on the machine that holds the approved files. It binds only to loopback (default `127.0.0.1:8765`). To make it reachable by hosted CI, expose that one endpoint through an HTTPS reverse tunnel or authenticated ingress of your choice. The tunnel is only the request/control path; bulk payload bytes never pass through it.
 
-1. The source agent performs local policy authorization, creates a Magic Wormhole sender session, calls `allocate_code(length=8)`, and retains that same live Wormhole object for the transfer.
-2. The agent obtains the repository Actions public key and uses libsodium sealed-box encryption (PyNaCl) to set one fixed repository secret, `REPUPLOAD_WORMHOLE_CODE`, through the GitHub REST API. The cleartext code exists only in source-agent memory and the runner's step environment.
-3. The agent dispatches `.github/workflows/payload-receiver.yml` on the protected `main` ref with only a payload ID and random transfer ID. The workflow is `workflow_dispatch`-only, permits the repository owner as the dispatch actor, and is serialized with a single-transfer concurrency group. It never accepts an arbitrary branch or code as workflow input.
-4. The receiver step reads the fixed secret into memory, calls `set_code()`, and waits for the source peer. It must not print the environment or pass the code as a command-line argument.
-5. Once the source observes successful Wormhole peer verification, it deletes `REPUPLOAD_WORMHOLE_CODE` through the GitHub REST API. The code has already been consumed by the one-time session. The source agent also deletes the secret on timeout or failure and retries cleanup on its next startup if the previous process was interrupted.
-6. The source and receiver perform file-level encryption, manifest validation, Transit transfer, decryption and hash checks as specified above.
+The tunnel must not learn the OIDC token or Wormhole code. The control channel uses libsodium sealed boxes end to end:
 
-The source agent needs a narrowly scoped GitHub credential held locally in the OS keyring (or another OS-protected secret store) with permission to write Actions secrets and dispatch the dedicated workflow. Do not put this credential in Git, workflow inputs, or runner secrets. Prefer a dedicated GitHub App installation token where practical; a fine-grained PAT is an acceptable initial development option. The Actions workflow itself needs only `contents: read` and access to the fixed repository secret; it does not need to write repository secrets.
+1. **Create the broker keypair locally.** Run `repack-upload keygen --private-key /secure/path/broker-control.key`. The private key is created with mode `0600` and stays on the source machine. Add the printed public key as the non-secret GitHub Actions repository variable `REPACK_UPLOAD_BROKER_PUBLIC_KEY`. Also set `REPACK_UPLOAD_BROKER_URL` to the broker's HTTPS tunnel URL.
+2. **Configure the local broker.** Copy `broker-config.example.json` to a private local configuration file, set `control_private_key_path`, relay endpoints, local registry path, staging directory, GitHub repository/owner IDs, exact workflow identity, protected ref, event allowlist, actor allowlist, and required environment. Keep the file and key out of Git.
+3. **Register payloads locally.** Copy `payload-registry.example.json` to the configured private registry. Each payload ID maps to an explicit list of files under a configured source root. The registry requires an explicit approval record, data class, purpose, approval reference, repository/workflow binding, permission for encrypted CI transfer, retention period, file-count limit, and byte limit. The runner can request only a registered payload ID; it cannot submit a path or arbitrary URL.
+4. **Start the broker and tunnel.** Run `repack-upload broker --config /secure/path/broker-config.json` and start the reverse tunnel using your chosen provider. The broker refuses non-loopback bind addresses; TLS termination and public ingress are the tunnel's responsibility. The control protocol remains confidential and tamper-evident across that ingress.
+5. **Runner creates an authenticated request.** The protected GitHub Actions job obtains an OIDC token with audience `repack-upload-broker`, generates a fresh ephemeral response keypair, and encrypts the complete request (payload ID, random request ID, OIDC token, and ephemeral public key) to the broker public key. The tunnel sees only the sealed request ciphertext.
+6. **Broker validates and stages.** The broker decrypts the control envelope locally, validates the GitHub issuer, audience, signature and claims, checks the registry authorization against the workflow identity, builds a bounded ZIP bundle, and allocates an eight-word Magic Wormhole code. It returns the code sealed to the runner's ephemeral public key. The tunnel sees only the encrypted response, not the code.
+7. **Runner redeems the one-time session.** The runner decrypts the response in memory and connects using the code. The local broker derives a separate file-encryption key from the verified Wormhole session, encrypts the complete bundle before opening the Transit data path, and transfers only ciphertext.
+8. **Runner verifies and decrypts.** The runner checks ciphertext size and digest, decrypts into a private temporary file, authenticates every chunk and the manifest, verifies plaintext size and digest, and atomically publishes the bundle only after verification. The source broker deletes its staged ZIP/ciphertext after the transfer ends.
 
-Security constraints:
-- The workflow runs only from protected `main`, only for the repository owner actor, and only for `workflow_dispatch`; fork PRs and arbitrary PR branches cannot access the code.
-- The only secret reference is the fixed `REPUPLOAD_WORMHOLE_CODE` name. Do not accept a user-selected secret name or dynamically index the `secrets` context.
-- Enforce one active transfer per repository. The source agent must hold a local lock for the full lifecycle; workflow concurrency is a second guard, not a substitute for the local lock.
-- Enforce an application-level absolute lease deadline (initial target: 10 minutes, configurable within a strict maximum). If the receiver is not verified before expiry, close the Wormhole session and delete the secret. A queued workflow must not cause the source agent to reuse the old code.
-- Delete the secret after peer verification and on every failure/timeout path. Because GitHub secrets have no per-secret TTL, startup recovery must remove any leftover fixed-name secret before creating a new transfer.
-- Redact the code from logs, exceptions, traces, shell arguments, workflow outputs, and artifacts. Avoid shell tracing around the receive step.
-- The workflow must check the actor and ref at job entry and fail closed on any mismatch. Protect `main` with normal repository branch protections and review requirements.
+The local broker is the policy enforcement point and the source of truth for approved paths. A workflow request never controls the local filesystem path, file list, output filename, or relay settings.
 
-This control channel is intentionally GitHub-specific but does not couple the payload data plane to GitHub: Magic Wormhole still carries the file-encrypted bytes directly or through its Transit relay. A future multi-source or non-GitHub integration can add a different code-delivery adapter without changing the payload encryption format.
+## GitHub Actions trust policy
+
+The provided `.github/workflows/payload-request.yml` is intentionally `workflow_dispatch`-only and runs only on protected `main` in the `payload-access` environment. It accepts a payload ID, not a path. The broker requires all of the following to match its local allowlist:
+
+- immutable repository and owner IDs;
+- exact `workflow_ref` and protected `ref`;
+- allowed event name and actor ID;
+- the protected GitHub Environment claim;
+- `run_id` and `run_attempt` for one-request-per-attempt replay protection;
+- optionally, an explicit allowlist of `workflow_sha` revisions.
+
+Configure required reviewers for the `payload-access` environment and protect `main`. Configure the repository variables `REPACK_UPLOAD_BROKER_URL` and `REPACK_UPLOAD_BROKER_PUBLIC_KEY`. The public key is not a secret; the private key remains local.
+
+The workflow has only `contents: read` and `id-token: write`; it needs no PAT, GitHub App private key, repository write permission, Actions secret, or cloud-storage credential. Deny fork pull requests, Dependabot events, `pull_request_target`, and unreviewed refs. Do not execute untrusted candidate code while decrypted plaintext is present.
+
+The broker is intentionally single-transfer-at-a-time at first. It rejects duplicate run attempts and has a strict application-level lease deadline (default 10 minutes, configurable only within a bounded range). A restart kills active sessions; the same run attempt cannot replay its request, and a new workflow attempt must allocate a new code.
+
+This design requires the local broker and tunnel to be online when a workflow requests a payload. If they are unavailable, the request fails closed; no payload is uploaded to a fallback store.
 
 ## Expiry and reliability
 
@@ -109,23 +121,24 @@ Test coverage must include:
 - path traversal/symlink/reparse/TOCTOU selection, maximum file/byte quotas, atomic publication, and cleanup failures;
 - no payload bytes, plaintext, code, or credentials in public workflow artifacts/logs.
 
-Do not depend on the upstream public relays in ordinary CI tests. Use a local test mailbox server and Transit relay where practical, or mocked adapters for unit tests. Run a small protected end-to-end test only after the coordinator and source-agent enrollment flow is implemented.
+Do not depend on the upstream public relays in ordinary CI tests. Use a local test mailbox server and Transit relay where practical, or mocked adapters for unit tests. A protected live-transfer test must verify both the broker and hosted runner.
 
 ## Implementation status
 
 Implemented foundation:
 - Python package and exact Magic Wormhole runtime pin (`magic-wormhole==0.25.0`);
-- chunked file-level AEAD encryption/decryption primitive, with per-transfer Wormhole-derived keys;
-- synthetic unit tests for empty, boundary-sized, multi-chunk, wrong-key, tampering, truncation, symlink, and exclusive-output cases;
-- GitHub Actions unit-test workflow.
+- chunked file-level AEAD encryption/decryption primitive and per-transfer Wormhole-derived key;
+- deterministic ZIP bundle creation with symlink/path-traversal rejection and source-mutation checks;
+- local payload registry with explicit encrypted-transfer/CI authorization and size/file limits;
+- GitHub Actions OIDC issuer/audience/signature/claim validation;
+- sealed-box control envelopes that hide the OIDC token and one-time Wormhole code from the reverse-tunnel provider;
+- loopback-only local broker HTTP endpoint and an eight-word Magic Wormhole sender/receiver adapter;
+- protected workflow-dispatch receiver template and ordinary CI unit tests.
 
-Still not implemented:
-- payload registry and local policy-gated source selection;
-- Magic Wormhole peer/session adapter using the pinned release;
-- source-side agent and enrollment;
-- one-time control channel that delivers the code to the source agent without exposing it;
-- GitHub Actions receiver workflow and runner policy gate;
-- end-to-end tests against local mailbox and Transit relays;
-- protected non-synthetic integration workflow and relay deployment documentation.
+Still requires local end-to-end validation:
+- configure the private broker key, local payload registry, protected GitHub Environment, repository variables, and HTTPS tunnel;
+- run a two-peer transfer against the configured mailbox and Transit relays;
+- exercise expiry, cancellation, interruption, retry with a new run attempt, and process restart;
+- validate the protected workflow against the repository's actual OIDC claims and branch/environment protection.
 
 Do not report the feature as ready until both peers can complete an end-to-end encrypted transfer, the one-time control lease expires/revokes correctly, and the exact trusted workflow passes its integration checks.
