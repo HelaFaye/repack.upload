@@ -144,6 +144,8 @@ Configure the `payload-access` Environment in repository settings:
 - retain branch protection for `main` and require reviewed changes;
 - do not allow pull-request or untrusted-branch workflows to access this environment.
 
+Prefer enabling **Prevent self-review** when a separate trusted reviewer is available. With self-review prevention enabled, the person who triggered the workflow cannot approve that run; arrange an independent reviewer before enabling this control. If only one account is available, record that limitation rather than assuming the approval is independent.
+
 Set these as **Environment variables** scoped to `payload-access`, not as secrets:
 
 | Variable | Value |
