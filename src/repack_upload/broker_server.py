@@ -19,7 +19,6 @@ from typing import Any
 
 from twisted.internet import reactor
 
-from .bundle import build_bundle
 from .control_crypto import ControlEnvelopeError, load_control_private_key, open_request, seal_response_code
 from .github_oidc import GitHubOIDCValidator, OIDCPolicy
 from .registry import PayloadRegistry, RegistryError
@@ -46,6 +45,7 @@ class BrokerSettings:
     mailbox_relay: str
     transit_relay: str
     lease_ttl_seconds: int
+    transfer_timeout_seconds: int
     oidc_policy: OIDCPolicy
 
     @classmethod
@@ -67,9 +67,16 @@ class BrokerSettings:
                 environment=oidc["environment"],
                 workflow_shas=tuple(oidc.get("workflow_shas", [])),
             )
-            ttl = raw.get("lease_ttl_seconds", 600)
-            if isinstance(ttl, bool) or not isinstance(ttl, int) or not 60 <= ttl <= 900:
-                raise ValueError("lease_ttl_seconds must be between 60 and 900")
+            ttl = raw.get("lease_ttl_seconds", 300)
+            if isinstance(ttl, bool) or not isinstance(ttl, int) or not 60 <= ttl <= 600:
+                raise ValueError("lease_ttl_seconds must be between 60 and 600")
+            transfer_timeout = raw.get("transfer_timeout_seconds", 3600)
+            if (
+                isinstance(transfer_timeout, bool)
+                or not isinstance(transfer_timeout, int)
+                or not 60 <= transfer_timeout <= 7200
+            ):
+                raise ValueError("transfer_timeout_seconds must be between 60 and 7200")
             host = raw.get("bind_host", "127.0.0.1")
             if host not in {"127.0.0.1", "localhost"}:
                 raise ValueError("the broker must bind to loopback; expose it through an HTTPS tunnel")
@@ -100,6 +107,7 @@ class BrokerSettings:
             mailbox_relay=mailbox_relay,
             transit_relay=transit_relay,
             lease_ttl_seconds=ttl,
+            transfer_timeout_seconds=transfer_timeout,
             oidc_policy=policy,
         )
 
@@ -118,9 +126,19 @@ class LocalBroker:
     def _record_request(self, request_id: str, payload_id: str, claims: dict):
         path = self.settings.state_path
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if path.exists() and (path.is_symlink() or not path.is_file()):
+        if path.is_symlink() or (path.exists() and not path.is_file()):
             raise BrokerError("broker state path must be a regular file")
-        with sqlite3.connect(path, timeout=10) as db:
+        if path.exists():
+            try:
+                os.chmod(path, 0o600)
+            except OSError as exc:
+                raise BrokerError("broker state database permissions are unsafe") from exc
+        old_umask = os.umask(0o077)
+        try:
+            connection = sqlite3.connect(path, timeout=10)
+        finally:
+            os.umask(old_umask)
+        with connection as db:
             db.execute("PRAGMA busy_timeout=10000")
             db.execute(
                 """
@@ -178,22 +196,12 @@ class LocalBroker:
         self.settings.staging_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(self.settings.staging_directory, 0o700)
         bundle_path = self.settings.staging_directory / f".{transfer_id}.bundle.zip"
-        try:
-            bundle = build_bundle(
-                spec.source_root,
-                spec.files,
-                bundle_path,
-                payload_id=payload_id,
-                transfer_id=transfer_id,
-                max_files=spec.max_files,
-                max_total_bytes=spec.max_total_bytes,
-            )
-        except Exception:
-            self._finish(active, "staging_failed")
-            raise
 
-        effective_ttl = min(self.settings.lease_ttl_seconds, spec.retention_seconds)
-        expires_at = time.time() + effective_ttl
+        now = time.time()
+        code_ttl = min(self.settings.lease_ttl_seconds, spec.retention_seconds)
+        transfer_ttl = min(self.settings.transfer_timeout_seconds, spec.retention_seconds)
+        code_expires_at = now + code_ttl
+        transfer_expires_at = now + transfer_ttl
         code_future: concurrent.futures.Future = concurrent.futures.Future()
 
         def update(status: str):
@@ -202,48 +210,62 @@ class LocalBroker:
 
         def start_on_reactor():
             d = send_payload(
-                source_path=bundle.path,
+                source_root=spec.source_root,
+                files=spec.files,
+                bundle_path=bundle_path,
+                max_files=spec.max_files,
+                max_total_bytes=spec.max_total_bytes,
                 payload_id=payload_id,
                 transfer_id=transfer_id,
                 policy_decision_id=spec.approval_reference,
                 mailbox_relay=self.settings.mailbox_relay,
                 transit_relay=self.settings.transit_relay,
                 ready_future=code_future,
-                expires_at=expires_at,
+                code_expires_at=code_expires_at,
+                transfer_expires_at=transfer_expires_at,
                 update=update,
             )
             active["deferred"] = d
             d.addCallbacks(
-                lambda result: self._transfer_done(active, bundle.path, result),
-                lambda failure: self._transfer_failed(active, bundle.path, failure),
+                lambda result: self._transfer_done(active, bundle_path, result),
+                lambda failure: self._transfer_failed(active, bundle_path, failure),
             )
 
         reactor.callFromThread(start_on_reactor)
         try:
-            code = code_future.result(timeout=min(30, self.settings.lease_ttl_seconds))
+            code = code_future.result(timeout=min(30, code_ttl))
         except concurrent.futures.TimeoutError as exc:
             code_future.cancel()
+
             def cancel_source():
                 pending = active.get("deferred")
                 if pending is not None and not pending.called:
                     pending.cancel()
+
             reactor.callFromThread(cancel_source)
             raise BrokerError("Magic Wormhole could not allocate a transfer code") from exc
         except Exception as exc:
             raise BrokerError("Magic Wormhole could not start the transfer") from exc
 
         if not isinstance(code, str) or len(code.split("-")) < 9:
-            self._transfer_failed(active, bundle.path, BrokerError("weak or malformed Wormhole code"))
+            def cancel_source():
+                pending = active.get("deferred")
+                if pending is not None and not pending.called:
+                    pending.cancel()
+            reactor.callFromThread(cancel_source)
             raise BrokerError("Magic Wormhole returned a code below the configured strength")
+
         active["status"] = "waiting_for_runner"
         active["transfer_id"] = transfer_id
-        active["expires_at"] = expires_at
+        active["expires_at"] = int(code_expires_at)
+        active["transfer_expires_at"] = int(transfer_expires_at)
 
         return {
             "transfer_id": transfer_id,
             "payload_id": payload_id,
             "code": code,
-            "expires_at": int(expires_at),
+            "expires_at": int(code_expires_at),
+            "transfer_expires_at": int(transfer_expires_at),
             "max_ciphertext_bytes": min(spec.max_total_bytes + 64 * 1024 * 1024, MAX_CIPHERTEXT_BYTES),
         }
 
@@ -283,6 +305,7 @@ class LocalBroker:
                 "transfer_id": self._active.get("transfer_id"),
                 "status": self._active.get("status"),
                 "expires_at": self._active.get("expires_at"),
+                "transfer_expires_at": self._active.get("transfer_expires_at"),
             }
 
     def start_http(self):
