@@ -79,7 +79,7 @@ Read `docs/ACCESS-PROFILE-FORMAT.md` before changing profile handling.
 
 ## Testing and review gates
 
-Use synthetic files with generated contents and clearly fake paths/addresses. Cover:
+Use synthetic files with generated contents and clearly fake paths/addresses for the default CI suite. Non-synthetic CI payloads are permitted only when the exact data class, purpose, destination, runner/workflow identity, and retention period have been explicitly authorized and recorded. Possession of a local copy does not by itself establish permission to copy proprietary or access-controlled content to a third-party CI provider or external storage. Keep non-synthetic payloads in private external storage; never place them in this public repository, public caches, logs, or workflow artifacts. Restrict retrieval to trusted workflows and protected refs/environments; deny fork pull requests, untrusted branches, and workflows that execute unreviewed code access to payloads. Cover:
 - path traversal, symlink/reparse and TOCTOU handling;
 - default-deny and allowlist behavior, including ambiguous and unsupported file types;
 - maximum file/count/size limits;
@@ -90,7 +90,7 @@ Use synthetic files with generated contents and clearly fake paths/addresses. Co
 - profile-version rejection, truncation/sampling flags, precision handling, address redaction, source mismatch and incomplete mapping;
 - no source mutation during plan or dry-run operations.
 
-CI artifacts must contain only synthetic data. Do not publish a real profile, title file, plaintext stage, encryption key, access token, or private transfer URL as a workflow artifact.
+Public CI artifacts must contain only synthetic data and non-sensitive diagnostics. Authorized non-synthetic CI payloads must be fetched at runtime from private external storage through a short-lived, narrowly scoped transfer lease and decrypted only in the job's ephemeral workspace. Do not publish a real profile, title file, plaintext stage, ciphertext fixture, encryption key, access token, signed URL, or private transfer URL as a workflow artifact.
 
 ## Completion report
 
