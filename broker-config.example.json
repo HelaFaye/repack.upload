@@ -1,0 +1,24 @@
+{
+  "bind_host": "127.0.0.1",
+  "bind_port": 8765,
+  "registry_path": "/etc/repack-upload/payload-registry.json",
+  "staging_directory": "/var/tmp/repack-upload",
+  "mailbox_relay": "wss://relay.magic-wormhole.io/v1",
+  "transit_relay": "tcp:transit.magic-wormhole.io:4001",
+  "lease_ttl_seconds": 600,
+  "oidc": {
+    "audience": "repack-upload-broker",
+    "repository_id": "1506074248",
+    "repository_owner_id": "1487129",
+    "workflow_ref": "HelaFaye/repack.upload/.github/workflows/payload-request.yml@refs/heads/main",
+    "workflow_shas": [],
+    "ref": "refs/heads/main",
+    "event_names": [
+      "workflow_dispatch"
+    ],
+    "actor_ids": [
+      "1487129"
+    ],
+    "environment": "payload-access"
+  }
+}
