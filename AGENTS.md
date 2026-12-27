@@ -33,7 +33,7 @@ Restricted by default:
 
 Do not select, stage, repack, or upload restricted data unless a separate, documented authorization and policy explicitly permits that exact data class, purpose, destination, and retention period. Ambiguous provenance or permission is a rejection, not a warning.
 
-Encryption is a confidentiality control, not a licence, authorization, or policy exception. Encrypt only data already approved for the intended transfer. Use a vetted authenticated-encryption implementation; do not invent cryptography. Do not commit keys, print them, place them in command arguments, or bundle them with ciphertext. Key management must remain outside the repository and outside public CI. Never promise secure deletion from ordinary storage; perform best-effort cleanup and disclose its limits.
+Encryption is mandatory for every transfer through a public or externally reachable URL. Plaintext uploads to public URLs are prohibited. The applicable authorization must explicitly cover the exact payload class, purpose, destination, CI use, and retention in encrypted form; approval for encrypted transfer does not authorize plaintext upload. Encryption does not independently grant rights to copy or distribute a payload. Use a vetted authenticated-encryption implementation; do not invent cryptography. Do not commit keys, print them, place them in command arguments, or bundle unwrapped keys with ciphertext. Keep key management separate from public object storage and public CI logs/artifacts. Never promise secure deletion from ordinary storage; perform best-effort cleanup and disclose its limits.
 
 ## File-selection boundary
 
@@ -71,7 +71,7 @@ Read `docs/ACCESS-PROFILE-FORMAT.md` before changing profile handling.
 
 - Use unique per-job staging directories with restrictive permissions. Do not share writable temp directories across jobs or users.
 - Keep staged plaintext local and short-lived. Encrypt approved payloads before remote transfer; use authenticated encryption and verify integrity after decrypting.
-- Do not expose public or anonymous download URLs. Use least-privilege destination permissions, short-lived transfer credentials/URLs, and explicit expiry.
+- Publicly reachable URLs are permitted only for authenticated-encryption ciphertext, never plaintext. Use short-lived, narrowly scoped expiring links (or a brokered stream), immutable object identity, no bucket listing, and explicit retention/deletion. Treat each URL as a bearer secret: redact it from logs and outputs. Obtain decryption capability separately through an authenticated, least-privilege channel; never place the key or an unwrapped data key in the URL.
 - Apply a configurable maximum object size, file count, total staged bytes, and retention interval before upload begins.
 - On success, failure, cancellation, or process restart, remove temporary plaintext and abandoned transfer state on a best-effort basis. A cleanup failure must be visible and must not be reported as successful cleanup.
 - Do not log file contents, keys, tokens, full sensitive paths, raw access profiles, or signed URLs. Redact errors and diagnostics at the logging boundary.
@@ -90,7 +90,7 @@ Use synthetic files with generated contents and clearly fake paths/addresses for
 - profile-version rejection, truncation/sampling flags, precision handling, address redaction, source mismatch and incomplete mapping;
 - no source mutation during plan or dry-run operations.
 
-Public CI artifacts must contain only synthetic data and non-sensitive diagnostics. Authorized non-synthetic CI payloads must be fetched at runtime from private external storage through a short-lived, narrowly scoped transfer lease and decrypted only in the job's ephemeral workspace. Do not publish a real profile, title file, plaintext stage, ciphertext fixture, encryption key, access token, signed URL, or private transfer URL as a workflow artifact.
+Public CI artifacts must contain only synthetic data and non-sensitive diagnostics. Authorized non-synthetic CI payloads may be fetched at runtime from external storage through a short-lived, narrowly scoped URL or transfer lease, but the externally reachable object must contain ciphertext only. Decrypt only in the trusted job's ephemeral workspace after separate authorization for key release. Do not publish a real profile, title file, plaintext stage, encryption key, access token, signed URL, or private transfer URL as a workflow artifact.
 
 ## Completion report
 
