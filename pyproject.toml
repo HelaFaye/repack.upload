@@ -10,8 +10,12 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
   "cryptography>=41",
+  "PyJWT[crypto]>=2.10,<3",
   "magic-wormhole==0.25.0",
 ]
+
+[project.scripts]
+repack-upload = "repack_upload.cli:main"
 
 [project.optional-dependencies]
 test = [
