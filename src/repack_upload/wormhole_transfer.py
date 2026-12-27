@@ -121,6 +121,67 @@ def _validate_offer(
     return manifest
 
 
+def _filter_peer_relay_hints(peer_hints: list, local_hints: list) -> list:
+    """Accept only relay endpoints already trusted by local configuration.
+
+    Transit direct-tcp hints are peer-controlled host/port pairs. They are
+    deliberately discarded so an authenticated peer cannot make this process
+    open arbitrary outbound connections (including to local/private networks).
+    """
+    if not isinstance(peer_hints, list) or not isinstance(local_hints, list):
+        raise WormholeTransferError("invalid Transit connection hints")
+
+    allowed = {}
+    for local_hint in local_hints:
+        if not isinstance(local_hint, dict) or local_hint.get("type") != "relay-v1":
+            continue
+        endpoints = local_hint.get("hints")
+        if not isinstance(endpoints, list):
+            continue
+        for endpoint in endpoints:
+            if not isinstance(endpoint, dict) or endpoint.get("type") != "direct-tcp-v1":
+                continue
+            hostname = endpoint.get("hostname")
+            port = endpoint.get("port")
+            if (
+                isinstance(hostname, str)
+                and hostname.strip()
+                and len(hostname) <= 253
+                and not isinstance(port, bool)
+                and isinstance(port, int)
+                and 1 <= port <= 65535
+            ):
+                key = (hostname.strip().rstrip(".").casefold(), port)
+                allowed[key] = dict(endpoint)
+
+    if not allowed:
+        raise WormholeTransferError("no locally configured Transit relay is available")
+
+    matched = {}
+    for peer_hint in peer_hints:
+        if not isinstance(peer_hint, dict) or peer_hint.get("type") != "relay-v1":
+            # In particular, do not pass peer-supplied direct-tcp-v1 or tor-tcp-v1 hints.
+            continue
+        endpoints = peer_hint.get("hints")
+        if not isinstance(endpoints, list):
+            continue
+        for endpoint in endpoints:
+            if not isinstance(endpoint, dict) or endpoint.get("type") != "direct-tcp-v1":
+                continue
+            hostname = endpoint.get("hostname")
+            port = endpoint.get("port")
+            if not isinstance(hostname, str) or isinstance(port, bool) or not isinstance(port, int):
+                continue
+            key = (hostname.strip().rstrip(".").casefold(), port)
+            if key in allowed:
+                # Copy the locally configured endpoint, not untrusted peer fields.
+                matched[key] = allowed[key]
+
+    if not matched:
+        raise WormholeTransferError("peer did not advertise the locally configured Transit relay")
+    return [{"type": "relay-v1", "hints": list(matched.values())}]
+
+
 def _send(w, message: dict) -> None:
     w.send_message(_encode_control(message))
 
@@ -212,7 +273,7 @@ def send_payload(
         )
         ciphertext_created = True
 
-        ts = TransitSender(transit_relay, reactor=reactor)
+        ts = TransitSender(transit_relay, no_listen=True, reactor=reactor)
         remaining = transfer_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("transfer deadline expired before Transit hints")
@@ -236,7 +297,7 @@ def send_payload(
         receiver_hints = response.get("transit_hints")
         if not isinstance(receiver_hints, list):
             raise WormholeTransferError("runner supplied invalid Transit hints")
-        ts.add_connection_hints(receiver_hints)
+        ts.add_connection_hints(_filter_peer_relay_hints(receiver_hints, sender_hints))
         ts.set_transit_key(w.derive_key(TRANSIT_KEY_PURPOSE, ts.TRANSIT_KEY_LENGTH))
 
         remaining = transfer_expires_at - time.time()
@@ -304,11 +365,7 @@ def send_payload(
                 pipe.close()
             except Exception:
                 pass
-        if ts is not None:
-            try:
-                ts._stop_listening()
-            except Exception:
-                pass
+        # no_listen=True means Transit opened no peer-reachable listener.
         if w is not None:
             try:
                 yield w.close()
@@ -381,12 +438,12 @@ def receive_payload(
             max_ciphertext_bytes=max_ciphertext_bytes,
         )
 
-        tr = TransitReceiver(transit_relay, reactor=reactor)
-        tr.add_connection_hints(offer["transit_hints"])
+        tr = TransitReceiver(transit_relay, no_listen=True, reactor=reactor)
         remaining = transfer_expires_at - time.time()
         if remaining <= 0:
             raise WormholeTransferError("transfer deadline expired before receiver Transit hints")
         receiver_hints = yield tr.get_connection_hints().addTimeout(remaining, reactor)
+        tr.add_connection_hints(_filter_peer_relay_hints(offer["transit_hints"], receiver_hints))
         tr.set_transit_key(w.derive_key(TRANSIT_KEY_PURPOSE, tr.TRANSIT_KEY_LENGTH))
         _send(w, {"type": "accept", "transit_hints": receiver_hints})
 

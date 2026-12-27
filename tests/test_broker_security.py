@@ -22,6 +22,7 @@ from repack_upload.wormhole_transfer import (
     WormholeTransferError,
     _decode_control,
     _encode_control,
+    _filter_peer_relay_hints,
     _validate_offer,
     new_transfer_id,
 )
@@ -553,3 +554,44 @@ def test_transfer_failure_callback_consumes_twisted_failure(tmp_path):
     assert result is None
     assert active["status"] == "failed"
     assert broker.status() == {"active": False}
+
+
+def test_transit_hints_allow_only_the_locally_configured_relay():
+    local_hints = [{
+        "type": "relay-v1",
+        "hints": [{
+            "type": "direct-tcp-v1",
+            "hostname": "transit.example.test",
+            "port": 4001,
+            "priority": 0.0,
+        }],
+    }]
+    peer_hints = [
+        {"type": "direct-tcp-v1", "hostname": "127.0.0.1", "port": 22},
+        {"type": "relay-v1", "hints": [
+            {"type": "direct-tcp-v1", "hostname": "169.254.169.254", "port": 80},
+            {"type": "direct-tcp-v1", "hostname": "transit.example.test", "port": 4001},
+        ]},
+    ]
+
+    accepted = _filter_peer_relay_hints(peer_hints, local_hints)
+
+    assert accepted == local_hints
+
+
+def test_transit_hints_reject_unconfigured_peer_destination():
+    local_hints = [{
+        "type": "relay-v1",
+        "hints": [{
+            "type": "direct-tcp-v1",
+            "hostname": "transit.example.test",
+            "port": 4001,
+            "priority": 0.0,
+        }],
+    }]
+
+    with pytest.raises(WormholeTransferError, match="locally configured Transit relay"):
+        _filter_peer_relay_hints(
+            [{"type": "direct-tcp-v1", "hostname": "127.0.0.1", "port": 22}],
+            local_hints,
+        )

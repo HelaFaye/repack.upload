@@ -41,14 +41,20 @@ jobs:
         env:
           REPACK_UPLOAD_BROKER_URL: ${{ vars.REPACK_UPLOAD_BROKER_URL }}
           REPACK_UPLOAD_BROKER_PUBLIC_KEY: ${{ vars.REPACK_UPLOAD_BROKER_PUBLIC_KEY }}
+          REPACK_UPLOAD_MAILBOX_RELAY: ${{ vars.REPACK_UPLOAD_MAILBOX_RELAY }}
+          REPACK_UPLOAD_TRANSIT_RELAY: ${{ vars.REPACK_UPLOAD_TRANSIT_RELAY }}
           PAYLOAD_ID: ${{ inputs.payload_id }}
         run: |
           if [ -z "$REPACK_UPLOAD_BROKER_URL" ]; then
             echo "REPACK_UPLOAD_BROKER_URL repository variable is not configured" >&2
             exit 2
           fi
+          MAILBOX_RELAY="${REPACK_UPLOAD_MAILBOX_RELAY:-wss://relay.magic-wormhole.io/v1}"
+          TRANSIT_RELAY="${REPACK_UPLOAD_TRANSIT_RELAY:-tcp:transit.magic-wormhole.io:4001}"
           repack-upload receive \
             --broker-url "$REPACK_UPLOAD_BROKER_URL" \
+            --mailbox-relay "$MAILBOX_RELAY" \
+            --transit-relay "$TRANSIT_RELAY" \
             --payload-id "$PAYLOAD_ID" \
             --output-dir "$RUNNER_TEMP/repack-upload"
 

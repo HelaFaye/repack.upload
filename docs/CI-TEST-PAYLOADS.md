@@ -13,8 +13,8 @@ A payload may be non-synthetic. Non-synthetic use is an explicit, auditable auth
 Use the upstream `magic-wormhole` Python implementation:
 
 - The peers establish a shared secret using the Wormhole code and PAKE protocol. The mailbox server relays encrypted rendezvous/control messages; it does not learn the shared secret.
-- Bulk files use the Transit protocol. Transit prefers a direct peer-to-peer connection and falls back to a relay if direct connectivity fails.
-- Transit records use authenticated encryption and provide confidentiality, integrity, and ordering. A transit relay can observe connection metadata and terminate a connection, but cannot read or silently modify the payload records.
+- Bulk files use the Transit protocol. The upstream library supports direct peer-to-peer connections and relays, but this adapter disables direct listening and rejects peer-supplied direct-tcp/tor-tcp hints. It connects only through the Transit relay configured locally on both endpoints. Peer-supplied relay hints are filtered against that locally configured endpoint; a mismatched relay is rejected.
+- Transit records use authenticated encryption and provide confidentiality, integrity, and ordering. The configured transit relay can observe connection metadata and terminate a connection, but cannot read or silently modify the payload records. Relay-only mode gives up the fastest direct path in exchange for preventing an authenticated peer from directing the local broker to arbitrary IP addresses and ports.
 - Wormhole codes are single-use rendezvous credentials. The receiver can allocate a code first (`receive --allocate`); the sender joins it with `send --code`.
 - The documented default code is two words (16 bits of entropy). Automation must request a longer code via the library's `allocate_code(length=...)` API; the implementation allocates eight words and pins the upstream version.
 
@@ -79,7 +79,7 @@ Magic Wormhole codes are single-use, but the public mailbox service's cleanup in
 - never reuse a code after success, cancellation, or uncertain transfer outcome;
 - retry from the beginning with a new GitHub workflow run attempt and a new Wormhole session/code; no chunk-resume protocol is currently implemented.
 
-The upstream project says its public mailbox/transit relays are provided on a best-effort basis and does not guarantee their performance or uptime. For production reliability, keep both endpoints configurable and support a self-hosted mailbox relay and Transit relay. Both peers must use the same mailbox relay; Transit can use configured relay hints. Test direct and relayed connectivity independently.
+The upstream project says its public mailbox/transit relays are provided on a best-effort basis and does not guarantee their performance or uptime. Keep both endpoints configurable and support a self-hosted mailbox relay and Transit relay. Both peers must use the same mailbox relay and the same configured Transit relay. The protected workflow exposes both relay settings as repository variables so a self-hosted relay can be selected without editing workflow code. Validate the relay path, timeout, and relay failure/recovery; direct TCP is intentionally disabled in this adapter.
 
 ## Encryption and payload policy
 
@@ -115,7 +115,7 @@ The CI suite should remain hermetic, but its fixtures do not have to be syntheti
 Test coverage must include:
 - eight-word code allocation, wrong code, code reuse, code expiry, separate transfer expiry, and code redaction;
 - OIDC claim allow/deny matrix, payload ID/repository/workflow binding, request replay, sealed control-envelope tampering, and run-attempt mismatch;
-- direct connection and transit-relay fallback;
+- configured-relay-only enforcement and rejection of peer-supplied direct/alternate relay hints;
 - corrupted/truncated/reordered records, exact length/hash mismatch, and receiver acknowledgement failure;
 - receiver cancellation, sender disappearance, connection interruption, whole-transfer retry with a new code, and timeout enforcement;
 - path traversal/symlink/reparse/TOCTOU selection, maximum file/byte quotas, atomic publication, and cleanup failures;
@@ -150,4 +150,4 @@ The current implementation pass fixed missing runtime imports in the runner cont
 
 The bundle selector also rejects hard-linked source files and checks that the link count remains stable while reading. CI covers the sealed request/response round trip, broker expiry and failure lifecycle, hard-link rejection, private receiver-directory handling, bundle/crypto integrity, and policy validation.
 
-The current exact-head GitHub Actions run passed on commit `75818c729e667331c5a2b8bd1e8751c1e8a012c4`. This remains unit/security validation—not proof of a live Magic Wormhole transfer, relay fallback, reverse-tunnel deployment, or the real protected GitHub OIDC claim set. Those still require a configured local broker and an end-to-end run.
+Commit `75818c729e667331c5a2b8bd1e8751c1e8a012c4` passed the full unit/security suite. The relay-only enforcement and private output directory are newer changes and require their own exact-head CI result. No unit suite proves a live Magic Wormhole transfer, custom relay deployment, reverse-tunnel deployment, or the real protected GitHub OIDC claim set; those still require a configured local broker and a two-peer end-to-end run.
