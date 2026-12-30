@@ -38,7 +38,7 @@ def _result(checks: list[PreflightCheck], status: str, name: str, detail: str) -
 def _private_file(path: Path, label: str, checks: list[PreflightCheck]) -> bool:
     try:
         if has_link_or_reparse_component(path):
-            raise OSError("path contains a symlink component")
+            raise OSError("path contains a symlink or reparse-point component")
         info = path.lstat()
     except OSError:
         _result(checks, "FAIL", label, "file is missing or inaccessible")
@@ -56,12 +56,12 @@ def _private_file(path: Path, label: str, checks: list[PreflightCheck]) -> bool:
 def _safe_directory(path: Path, label: str, checks: list[PreflightCheck], *, require_exists: bool) -> bool:
     try:
         if has_link_or_reparse_component(path):
-            raise OSError("path contains a symlink component")
+            raise OSError("path contains a symlink or reparse-point component")
         if require_exists:
             info = path.lstat()
             if is_link_or_reparse_point(info) or not stat.S_ISDIR(info.st_mode):
                 raise OSError("not a real directory or contains a reparse point")
-            _result(checks, "PASS", label, "real directory, not a symlink")
+            _result(checks, "PASS", label, "real directory without symlinks or reparse points")
             return True
 
         candidate = path
