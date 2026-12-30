@@ -21,6 +21,8 @@ import stat
 import struct
 import tempfile
 from pathlib import Path
+
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
 from typing import BinaryIO
 
 from cryptography.exceptions import InvalidTag
@@ -113,9 +115,11 @@ def _validate_filename(filename: str) -> None:
 
 def _open_regular_source(path: os.PathLike | str) -> tuple[int, os.stat_result]:
     source = os.fspath(path)
+    if has_link_or_reparse_component(source):
+        raise PayloadCryptoError("source must be a regular, non-symlink, non-reparse-point file")
     before = os.lstat(source)
-    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
-        raise PayloadCryptoError("source must be a regular, non-symlink file")
+    if is_link_or_reparse_point(before) or not stat.S_ISREG(before.st_mode):
+        raise PayloadCryptoError("source must be a regular file, not a symlink or reparse point")
 
     flags = os.O_RDONLY
     if hasattr(os, "O_BINARY"):
@@ -125,10 +129,13 @@ def _open_regular_source(path: os.PathLike | str) -> tuple[int, os.stat_result]:
     fd = os.open(source, flags)
     try:
         opened = os.fstat(fd)
-        if not stat.S_ISREG(opened.st_mode):
-            raise PayloadCryptoError("opened source is not a regular file")
-        if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
-            raise PayloadCryptoError("source changed while it was being opened")
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or is_link_or_reparse_point(opened)
+            or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
+            or has_link_or_reparse_component(source)
+        ):
+            raise PayloadCryptoError("source changed or resolved through a link/reparse point")
         return fd, opened
     except Exception:
         os.close(fd)
@@ -169,12 +176,18 @@ def _hash_and_count(source: BinaryIO) -> tuple[str, int]:
 def _exclusive_output(path: os.PathLike | str) -> tuple[int, str]:
     destination = os.fspath(path)
     parent = os.path.dirname(os.path.abspath(destination))
+    if has_link_or_reparse_component(parent):
+        raise PayloadCryptoError("destination parent or an ancestor is a link or reparse point")
     os.makedirs(parent, mode=0o700, exist_ok=True)
+    if has_link_or_reparse_component(parent):
+        raise PayloadCryptoError("destination parent changed to a link or reparse point")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    if has_link_or_reparse_component(parent):
+        raise PayloadCryptoError("destination parent changed before file creation")
     fd = os.open(destination, flags, 0o600)
     return fd, destination
 
@@ -369,9 +382,11 @@ def decrypt_file(
     _validate_key(key)
     header, nonce_prefix, header_tag = _parse_manifest(manifest)
     ciphertext_source = os.fspath(ciphertext_path)
+    if has_link_or_reparse_component(ciphertext_source):
+        raise PayloadCryptoError("ciphertext source path contains a symlink or reparse point")
     before = os.lstat(ciphertext_source)
-    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
-        raise PayloadCryptoError("ciphertext source must be a regular, non-symlink file")
+    if is_link_or_reparse_point(before) or not stat.S_ISREG(before.st_mode):
+        raise PayloadCryptoError("ciphertext source must be a regular file, not a symlink or reparse point")
 
     source_flags = os.O_RDONLY
     if hasattr(os, "O_BINARY"):
@@ -386,9 +401,11 @@ def decrypt_file(
         opened = os.fstat(source_fd)
         if (
             not stat.S_ISREG(opened.st_mode)
+            or is_link_or_reparse_point(opened)
             or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
+            or has_link_or_reparse_component(ciphertext_source)
         ):
-            raise PayloadCryptoError("ciphertext source changed while it was opened")
+            raise PayloadCryptoError("ciphertext source changed or resolved through a link/reparse point")
 
         output_fd, destination = _exclusive_output(plaintext_path)
         output_created = True

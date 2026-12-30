@@ -27,6 +27,7 @@ from wormhole.transit import TransitReceiver, TransitSender
 
 from .bundle import build_bundle, BundleFile
 from .payload_crypto import decrypt_file, derive_payload_key, encrypt_file
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
 
 
 APP_ID = "org.helafaye.repack-upload/ci-payload/v1"
@@ -78,10 +79,14 @@ def _prepare_output_directory(path: str | Path) -> Path:
     """Create a private receiver directory and reject a symlink/non-directory."""
     directory = Path(path)
     try:
+        if has_link_or_reparse_component(directory):
+            raise WormholeTransferError("receiver output must be a real directory, not a symlink or reparse point")
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if has_link_or_reparse_component(directory):
+            raise WormholeTransferError("receiver output directory changed to a symlink or reparse point")
         metadata = directory.lstat()
-        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-            raise WormholeTransferError("receiver output must be a real directory, not a symlink")
+        if is_link_or_reparse_point(metadata) or not stat.S_ISDIR(metadata.st_mode):
+            raise WormholeTransferError("receiver output must be a real directory, not a symlink or reparse point")
         os.chmod(directory, 0o700)
     except WormholeTransferError:
         raise

@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import stat
 from typing import Any
 
 from twisted.internet import reactor
@@ -24,6 +25,7 @@ from twisted.internet import reactor
 from .control_crypto import ControlEnvelopeError, load_control_private_key, open_request, seal_response
 from .github_oidc import GitHubOIDCValidator, OIDCPolicy
 from .registry import PayloadRegistry, RegistryError
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
 from .wormhole_transfer import MAX_CIPHERTEXT_BYTES, send_payload
 
 
@@ -56,7 +58,13 @@ class BrokerSettings:
     @classmethod
     def load(cls, path: str | Path) -> "BrokerSettings":
         try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+            config_path = Path(path)
+            if has_link_or_reparse_component(config_path):
+                raise OSError("broker config path contains a link or reparse point")
+            config_info = config_path.lstat()
+            if is_link_or_reparse_point(config_info) or not stat.S_ISREG(config_info.st_mode):
+                raise OSError("broker config must be a regular file")
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise BrokerError("cannot read broker configuration") from exc
         try:
@@ -181,8 +189,12 @@ class LocalBroker:
 
     def _record_request(self, request_id: str, payload_id: str, claims: dict):
         path = self.settings.state_path
+        if has_link_or_reparse_component(path.parent):
+            raise BrokerError("broker state directory or an ancestor is a link or reparse point")
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if path.is_symlink() or (path.exists() and not path.is_file()):
+        if has_link_or_reparse_component(path.parent) or has_link_or_reparse_component(path):
+            raise BrokerError("broker state path contains a link or reparse point")
+        if path.exists() and not path.is_file():
             raise BrokerError("broker state path must be a regular file")
         if path.exists():
             try:
@@ -194,6 +206,9 @@ class LocalBroker:
             connection = sqlite3.connect(path, timeout=10)
         finally:
             os.umask(old_umask)
+        if has_link_or_reparse_component(path):
+            connection.close()
+            raise BrokerError("broker state path resolved through a link or reparse point")
         try:
             with connection as db:
                 db.execute("PRAGMA busy_timeout=10000")
@@ -253,9 +268,11 @@ class LocalBroker:
 
         transfer_id = uuid.uuid4().hex
         try:
+            if has_link_or_reparse_component(self.settings.staging_directory):
+                raise BrokerError("staging directory must be a real directory, not a symlink or reparse point")
             self.settings.staging_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if self.settings.staging_directory.is_symlink() or not self.settings.staging_directory.is_dir():
-                raise BrokerError("staging_directory must be a real directory, not a symlink")
+            if has_link_or_reparse_component(self.settings.staging_directory) or not self.settings.staging_directory.is_dir():
+                raise BrokerError("staging_directory must be a real directory without symlinks or reparse points")
             os.chmod(self.settings.staging_directory, 0o700)
         except Exception as exc:
             self._finish(active, "failed")
@@ -395,9 +412,11 @@ class LocalBroker:
 
     def _cleanup_stale_staging(self):
         root = self.settings.staging_directory
+        if has_link_or_reparse_component(root):
+            raise BrokerError("staging directory must be a real directory, not a symlink or reparse point")
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if root.is_symlink() or not root.is_dir():
-            raise BrokerError("staging_directory must be a real directory, not a symlink")
+        if has_link_or_reparse_component(root) or not root.is_dir():
+            raise BrokerError("staging_directory must be a real directory without symlinks or reparse points")
         os.chmod(root, 0o700)
         pattern = re.compile(r"^\.[0-9a-f]{32}\.(?:bundle\.zip|payload\.enc)$")
         removed = 0
@@ -406,7 +425,7 @@ class LocalBroker:
                 continue
             try:
                 info = candidate.lstat()
-                if not candidate.is_symlink() and info.st_mode & 0o170000 == 0o100000:
+                if not is_link_or_reparse_point(info) and info.st_mode & 0o170000 == 0o100000:
                     candidate.unlink()
                     removed += 1
             except FileNotFoundError:

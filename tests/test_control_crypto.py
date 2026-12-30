@@ -23,7 +23,8 @@ from repack_upload.control_crypto import (
 def test_sealed_control_request_and_one_time_code_round_trip(tmp_path):
     broker_key_path = tmp_path / "keys" / "broker.key"
     broker_public = generate_control_keypair(broker_key_path)
-    assert stat.S_IMODE(broker_key_path.stat().st_mode) == 0o600
+    if os.name == "posix":
+        assert stat.S_IMODE(broker_key_path.stat().st_mode) == 0o600
     broker_private = load_control_private_key(broker_key_path)
 
     runner_private = PrivateKey.generate()

@@ -11,6 +11,8 @@ import stat
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
 from typing import Iterable
 
 
@@ -59,6 +61,9 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
         directory_flags |= os.O_BINARY
         nofollow |= os.O_BINARY
 
+    if has_link_or_reparse_component(root):
+        raise BundleError("source_root or an ancestor is a link or reparse point")
+
     # On POSIX, walk each component relative to an already-open directory
     # descriptor. O_NOFOLLOW on every component closes the parent-symlink
     # race left by checking path strings before a normal open().
@@ -67,7 +72,7 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
             root_fd = os.open(root, directory_flags)
         except OSError as exc:
             if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
-                raise BundleError("source_root must be a real directory, not a symlink") from exc
+                raise BundleError("source_root must be a real directory, not a symlink or reparse point") from exc
             raise
         current_fd = root_fd
         try:
@@ -76,7 +81,7 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
                     next_fd = os.open(part, directory_flags, dir_fd=current_fd)
                 except OSError as exc:
                     if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
-                        raise BundleError(f"symlinks are not permitted in source path: {relative}") from exc
+                        raise BundleError(f"symlinks or reparse points are not permitted in source path: {relative}") from exc
                     raise
                 if current_fd != root_fd:
                     os.close(current_fd)
@@ -85,7 +90,7 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
                 fd = os.open(candidate.parts[-1], nofollow, dir_fd=current_fd)
             except OSError as exc:
                 if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
-                    raise BundleError(f"symlinks are not permitted in source path: {relative}") from exc
+                    raise BundleError(f"symlinks or reparse points are not permitted in source path: {relative}") from exc
                 raise
             opened = os.fstat(fd)
             if not stat.S_ISREG(opened.st_mode):
@@ -104,22 +109,27 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
 
     # Conservative fallback for platforms without dir_fd/O_NOFOLLOW support.
     root_stat = os.lstat(root)
-    if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
-        raise BundleError("source_root must be a real directory, not a symlink")
+    if is_link_or_reparse_point(root_stat) or not stat.S_ISDIR(root_stat.st_mode):
+        raise BundleError("source_root must be a real directory, not a symlink or reparse point")
     current = root
     for part in candidate.parts:
         current = current / part
         item = os.lstat(current)
-        if stat.S_ISLNK(item.st_mode):
-            raise BundleError(f"symlinks are not permitted in source path: {relative}")
+        if is_link_or_reparse_point(item):
+            raise BundleError(f"symlinks or reparse points are not permitted in source path: {relative}")
     before = os.lstat(current)
     if not stat.S_ISREG(before.st_mode):
         raise BundleError(f"source must be a regular file: {relative}")
     fd = os.open(current, flags)
     opened = os.fstat(fd)
-    if not stat.S_ISREG(opened.st_mode) or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+    if (
+        not stat.S_ISREG(opened.st_mode)
+        or is_link_or_reparse_point(opened)
+        or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
+        or has_link_or_reparse_component(current)
+    ):
         os.close(fd)
-        raise BundleError(f"source changed while opening: {relative}")
+        raise BundleError(f"source changed or resolved through a link/reparse point: {relative}")
     if getattr(opened, "st_nlink", 1) > 1:
         os.close(fd)
         raise BundleError(f"hard-linked source files are not permitted: {relative}")
@@ -164,12 +174,18 @@ def build_bundle(
         normalized.append((item, archive_path))
 
     destination = Path(destination)
+    if has_link_or_reparse_component(destination.parent):
+        raise BundleError("destination parent or an ancestor is a link or reparse point")
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if has_link_or_reparse_component(destination.parent):
+        raise BundleError("destination parent changed to a link or reparse point")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    if has_link_or_reparse_component(destination.parent):
+        raise BundleError("destination parent changed before bundle creation")
     out_fd = os.open(destination, flags, 0o600)
     created = True
 
