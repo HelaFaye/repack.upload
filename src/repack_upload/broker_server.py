@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import stat
 from typing import Any
 
 from twisted.internet import reactor
@@ -268,7 +269,7 @@ class LocalBroker:
         transfer_id = uuid.uuid4().hex
         try:
             if has_link_or_reparse_component(self.settings.staging_directory):
-                raise BrokerError("staging directory or an ancestor is a link or reparse point")
+                raise BrokerError("staging directory must be a real directory, not a symlink or reparse point")
             self.settings.staging_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if has_link_or_reparse_component(self.settings.staging_directory) or not self.settings.staging_directory.is_dir():
                 raise BrokerError("staging_directory must be a real directory without symlinks or reparse points")
@@ -412,7 +413,7 @@ class LocalBroker:
     def _cleanup_stale_staging(self):
         root = self.settings.staging_directory
         if has_link_or_reparse_component(root):
-            raise BrokerError("staging directory or an ancestor is a link or reparse point")
+            raise BrokerError("staging directory must be a real directory, not a symlink or reparse point")
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if has_link_or_reparse_component(root) or not root.is_dir():
             raise BrokerError("staging_directory must be a real directory without symlinks or reparse points")
