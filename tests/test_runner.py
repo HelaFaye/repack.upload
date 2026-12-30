@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import time
 
 from nacl.public import PrivateKey
@@ -99,7 +100,8 @@ def test_receiver_output_directory_is_private(tmp_path):
     output = _prepare_output_directory(tmp_path / "private-output")
 
     assert output.is_dir()
-    assert stat.S_IMODE(output.stat().st_mode) & 0o077 == 0
+    if os.name == "posix":
+        assert stat.S_IMODE(output.stat().st_mode) & 0o077 == 0
 
 
 def test_receiver_output_directory_rejects_symlink(tmp_path):
