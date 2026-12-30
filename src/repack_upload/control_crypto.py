@@ -72,10 +72,10 @@ def load_control_private_key(path: str | Path) -> PrivateKey:
     path = Path(path)
     try:
         if has_link_or_reparse_component(path):
-            raise OSError("key path contains a link or reparse point")
+            raise ControlEnvelopeError("broker private key path must not contain a symlink or reparse point")
         info = os.lstat(path)
         if is_link_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
-            raise ControlEnvelopeError("broker private key must be a regular file, not a symlink")
+            raise ControlEnvelopeError("broker private key must be a regular file, not a symlink or reparse point")
         mode = stat.S_IMODE(info.st_mode)
         if os.name == "posix" and mode & 0o077:
             raise ControlEnvelopeError("broker private key must not be accessible to group or others")
