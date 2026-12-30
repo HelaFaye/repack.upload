@@ -116,7 +116,7 @@ def _validate_filename(filename: str) -> None:
 def _open_regular_source(path: os.PathLike | str) -> tuple[int, os.stat_result]:
     source = os.fspath(path)
     if has_link_or_reparse_component(source):
-        raise PayloadCryptoError("source path contains a symlink or reparse point")
+        raise PayloadCryptoError("source must be a regular, non-symlink, non-reparse-point file")
     before = os.lstat(source)
     if is_link_or_reparse_point(before) or not stat.S_ISREG(before.st_mode):
         raise PayloadCryptoError("source must be a regular file, not a symlink or reparse point")
