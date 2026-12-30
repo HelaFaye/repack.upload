@@ -37,16 +37,40 @@ The Environment, key, registry, workflow SHA allowlist, tunnel, relays and paylo
 
 ## Security review follow-up — Windows path policy
 
-A source review after PR #2 identified a **Windows reparse-point coverage gap**; no source-code change has been made for it yet.
+**Fixed in PR #3**, merged on 2026-12-30 as
+[`3c56e7cce7e011a21c93c6d2f056ff032da11959`](https://github.com/HelaFaye/repack.upload/commit/3c56e7cce7e011a21c93c6d2f056ff032da11959).
 
-- `src/repack_upload/bundle.py::_source_fd` uses `lstat`/`S_ISLNK` in its fallback path for platforms without POSIX `dir_fd` and `O_NOFOLLOW` support. It does not inspect `st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT` for each path component.
-- `src/repack_upload/preflight.py`'s path-component helper and directory/file checks likewise test symbolic-link mode but not the Windows reparse-point attribute.
-- `src/repack_upload/wormhole_transfer.py::_prepare_output_directory` checks the destination directory's symlink mode, but not reparse-point ancestors.
-- `.github/workflows/tests.yml` currently runs only on `ubuntu-latest`; the Windows junction/reparse path is not exercised by CI.
+- Added `src/repack_upload/path_policy.py` with centralized detection of POSIX symlinks
+  and Windows `FILE_ATTRIBUTE_REPARSE_POINT` (`st_file_attributes & 0x0400`).
+- Applied the guard to bundle source paths and destinations, preflight, broker config,
+  private key and registry loading, broker state/staging, encrypted payload input/output,
+  and receiver output directories. Rechecks are made around directory creation and file
+  opening to reduce path-swap/TOCTOU exposure.
+- Added synthetic attribute tests and Windows-only tests that create actual directory
+  junctions at the source root and inside an approved source root.
+- Changed `.github/workflows/tests.yml` to run the unit/security suite on both
+  `ubuntu-latest` and `windows-latest`.
 
-Python 3.11's `os.stat_result` exposes `st_file_attributes` and `st_reparse_tag` on Windows; the `FILE_ATTRIBUTE_REPARSE_POINT` bit is `0x0400`. Therefore a junction/reparse-point entry may be a directory entry without satisfying `S_ISLNK`, so the current checks do not meet the repository's documented requirement to reject reparse points. See the [Python 3.11 `os` documentation](https://docs.python.org/3.11/library/os.html).
+**Exact-head validation on PR head**
+`2e559931fea9950349d39e3c20511973d75591cd`:
 
-**Required before claiming Windows path-policy support:** centralize link/reparse detection; apply it to every existing component of source, config, registry, key, staging and receiver paths; add real junction tests on Windows; and run the unit/security suite on a Windows runner. Until that is completed and CI passes, do not run the source broker or receive restricted payloads on a Windows filesystem. Linux-only local use remains subject to all other deployment and authorization gates above; no live transfer has been tested.
+- Push run [#52727502447](https://github.com/HelaFaye/repack.upload/actions/runs/52727502447):
+  Ubuntu **83 passed, 2 skipped** (the two Windows-only junction tests); Windows
+  **85 passed**, with no skipped tests. Both actual junction integration tests ran.
+- Pull-request run
+  [#52727510673](https://github.com/HelaFaye/repack.upload/actions/runs/52727510673):
+  same Ubuntu and Windows results.
+
+**Windows ACL limitation remains.** This change detects reparse points on Windows; it does
+not implement Windows ACL equivalents for the POSIX `0600/0700` private-file and directory
+modes. Keep the local source broker on a trusted POSIX host (Linux/macOS) until a separate
+ACL implementation and tests exist. Windows CI currently validates the path policy, not
+a Windows-hosted broker deployment.
+
+No local broker key, private registry, protected `payload-access` Environment, exact
+workflow SHA allowlist, tunnel, paired relay, or payload authorization has been configured
+or validated. No live transfer has been run. The local deployment and explicit data
+authorization gates documented above remain mandatory.
 
 ## Measurement boundary
 
