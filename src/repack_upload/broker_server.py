@@ -205,6 +205,9 @@ class LocalBroker:
             connection = sqlite3.connect(path, timeout=10)
         finally:
             os.umask(old_umask)
+        if has_link_or_reparse_component(path):
+            connection.close()
+            raise BrokerError("broker state path resolved through a link or reparse point")
         try:
             with connection as db:
                 db.execute("PRAGMA busy_timeout=10000")
@@ -268,7 +271,7 @@ class LocalBroker:
                 raise BrokerError("staging directory or an ancestor is a link or reparse point")
             self.settings.staging_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if has_link_or_reparse_component(self.settings.staging_directory) or not self.settings.staging_directory.is_dir():
-                raise BrokerError("staging_directory must be a real directory, not a symlink")
+                raise BrokerError("staging_directory must be a real directory without symlinks or reparse points")
             os.chmod(self.settings.staging_directory, 0o700)
         except Exception as exc:
             self._finish(active, "failed")
@@ -412,7 +415,7 @@ class LocalBroker:
             raise BrokerError("staging directory or an ancestor is a link or reparse point")
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if has_link_or_reparse_component(root) or not root.is_dir():
-            raise BrokerError("staging_directory must be a real directory, not a symlink")
+            raise BrokerError("staging_directory must be a real directory without symlinks or reparse points")
         os.chmod(root, 0o700)
         pattern = re.compile(r"^\.[0-9a-f]{32}\.(?:bundle\.zip|payload\.enc)$")
         removed = 0
@@ -421,7 +424,7 @@ class LocalBroker:
                 continue
             try:
                 info = candidate.lstat()
-                if not candidate.is_symlink() and info.st_mode & 0o170000 == 0o100000:
+                if not is_link_or_reparse_point(info) and info.st_mode & 0o170000 == 0o100000:
                     candidate.unlink()
                     removed += 1
             except FileNotFoundError:
