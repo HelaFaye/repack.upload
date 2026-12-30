@@ -7,6 +7,9 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+import stat
+
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
 
 from .bundle import BundleFile
 
@@ -35,6 +38,11 @@ class PayloadRegistry:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         try:
+            if has_link_or_reparse_component(self.path):
+                raise OSError("registry path contains a link or reparse point")
+            info = self.path.lstat()
+            if is_link_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
+                raise OSError("registry must be a regular file")
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise RegistryError("cannot read payload registry") from exc
