@@ -21,6 +21,7 @@ from .broker_server import BrokerError, BrokerSettings
 from .bundle import BundleError, _source_fd
 from .control_crypto import ControlEnvelopeError, load_control_private_key
 from .registry import PayloadRegistry, RegistryError
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
 
 
 @dataclass(frozen=True)
@@ -34,30 +35,16 @@ def _result(checks: list[PreflightCheck], status: str, name: str, detail: str) -
     checks.append(PreflightCheck(status=status, name=name, detail=detail))
 
 
-def _has_symlink_component(path: Path) -> bool:
-    """Return true if any existing component of an absolute path is a symlink."""
-    absolute = path.absolute()
-    for component in reversed((absolute, *absolute.parents)):
-        try:
-            if stat.S_ISLNK(component.lstat().st_mode):
-                return True
-        except FileNotFoundError:
-            continue
-        except OSError:
-            return True
-    return False
-
-
 def _private_file(path: Path, label: str, checks: list[PreflightCheck]) -> bool:
     try:
-        if _has_symlink_component(path):
+        if has_link_or_reparse_component(path):
             raise OSError("path contains a symlink component")
         info = path.lstat()
     except OSError:
         _result(checks, "FAIL", label, "file is missing or inaccessible")
         return False
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        _result(checks, "FAIL", label, "must be a regular file, not a symlink")
+    if is_link_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
+        _result(checks, "FAIL", label, "must be a regular file, not a symlink or reparse point")
         return False
     if os.name == "posix" and stat.S_IMODE(info.st_mode) & 0o077:
         _result(checks, "FAIL", label, "permissions expose this private file to group or others; use chmod 600")
@@ -68,12 +55,12 @@ def _private_file(path: Path, label: str, checks: list[PreflightCheck]) -> bool:
 
 def _safe_directory(path: Path, label: str, checks: list[PreflightCheck], *, require_exists: bool) -> bool:
     try:
-        if _has_symlink_component(path):
+        if has_link_or_reparse_component(path):
             raise OSError("path contains a symlink component")
         if require_exists:
             info = path.lstat()
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                raise OSError("not a real directory")
+            if is_link_or_reparse_point(info) or not stat.S_ISDIR(info.st_mode):
+                raise OSError("not a real directory or contains a reparse point")
             _result(checks, "PASS", label, "real directory, not a symlink")
             return True
 
@@ -84,14 +71,14 @@ def _safe_directory(path: Path, label: str, checks: list[PreflightCheck], *, req
                 break
             candidate = parent
         info = candidate.lstat()
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-            raise OSError("nearest existing parent is not a real directory")
+        if is_link_or_reparse_point(info) or not stat.S_ISDIR(info.st_mode):
+            raise OSError("nearest existing parent is not a real directory or contains a reparse point")
         if not os.access(candidate, os.W_OK | os.X_OK):
             raise OSError("nearest existing parent is not writable")
         _result(checks, "PASS", label, "target or nearest existing parent is a writable real directory")
         return True
     except OSError:
-        _result(checks, "FAIL", label, "target path contains a symlink, is not a directory, or has no writable parent")
+        _result(checks, "FAIL", label, "target path contains a link/reparse point, is not a directory, or has no writable parent")
         return False
 
 
@@ -137,10 +124,10 @@ def _check_source_payload(
     root = spec.source_root
     try:
         root_info = root.lstat()
-        if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
+        if is_link_or_reparse_point(root_info) or not stat.S_ISDIR(root_info.st_mode):
             raise OSError("source root must be a real directory")
     except OSError:
-        _result(checks, "FAIL", f"payload {payload_id}", "source root is missing or is not a real directory")
+        _result(checks, "FAIL", f"payload {payload_id}", "source root is missing or is not a real directory or contains a reparse point")
         return
 
     if len(spec.files) > spec.max_files:
@@ -199,7 +186,7 @@ def run_preflight(
 
     try:
         info = config_path.lstat()
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        if is_link_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
             raise OSError("not a regular file")
         _result(checks, "PASS", "broker config", "regular configuration file")
     except OSError:
