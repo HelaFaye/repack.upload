@@ -20,6 +20,12 @@ This repository currently defines policy and the interchange contract only. Draf
 
 This repository owns policy checks and transfer staging. Archive parsing, source-offset-to-entry mapping, and archive rewriting belong in an explicit integration with [vicerpf](https://github.com/HelaFaye/vicerpf), not a second archive implementation here.
 
+## OpenEra and SixEra test integration
+
+`repack.upload` is shared policy-checked fixture delivery for the broader OpenEra/SixEra port-testing effort. Portwatch VI is a reference-discovery input; OpenEra and SixEra retain their own port provenance, source review, build/test logic, compatibility decisions, and acceptance gates. OpenEra's original `CONTRIBUTING.md` remains binding, while SixEra can host broader experiments and comparisons.
+
+The local broker delivers only narrowly registered and explicitly authorized test payloads to protected CI. It does not select upstream code, validate port correctness, run the consuming projects' test matrices, or make a successful transfer equivalent to a passing test. See [the OpenEra/SixEra fixture integration contract](docs/CI-TEST-PAYLOADS.md#openera-and-sixera-test-infrastructure-role).
+
 ## CI test-payload delivery
 
 The preferred protected CI path runs a **local broker** on the machine that holds approved payload files. CI requests a payload ID using GitHub Actions OIDC; the broker checks its local authorization registry and exact workflow revision allowlist, builds and file-encrypts a bundle, then transfers it through Magic Wormhole. OIDC tokens and complete broker responses—including the one-time code and transfer metadata—are sealed to the other peer's ephemeral public key, so the HTTPS tunnel provider sees only encrypted control messages. The data plane carries only ciphertext, with a second transport-encryption layer from Wormhole Transit. This adapter deliberately uses only the locally configured Transit relay: direct peer-supplied TCP hints are rejected so the runner cannot direct the local broker to arbitrary network addresses.

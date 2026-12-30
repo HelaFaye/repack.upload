@@ -8,6 +8,26 @@ Let trusted CI runners receive approved test payloads from the user's source mac
 
 A payload may be non-synthetic. Non-synthetic use is an explicit, auditable authorization for the exact file class, purpose, source, destination, CI workflow, and retention. Encryption does not create permission to copy or distribute a file.
 
+## OpenEra and SixEra test-infrastructure role
+
+`repack.upload` is the **policy and fixture-delivery plane** for the wider OpenEra/SixEra testing effort. It is not the porting framework, archive parser, benchmark runner, compatibility matrix, or source of truth for upstream code selection.
+
+Portwatch VI identifies candidate reference repositories and useful implementations. OpenEra and SixEra retain ownership of their own source selection, provenance records, port reviews, build logic, test definitions, and acceptance decisions:
+
+- **OpenEra** remains the stricter integration target. A port or test integration must satisfy OpenEra's original `CONTRIBUTING.md` and project-specific review gates; availability of a fixture or successful CI run does not waive them.
+- **SixEra** remains the broader development and comparison environment. It can exercise experimental ports and compare candidate behavior before any change is considered for OpenEra.
+- **repack.upload** supplies only the explicitly authorized files or test corpora to a trusted runner. It does not decide that a Portwatch VI candidate is safe to copy, compatible, or ready to merge.
+
+For each protected fixture registration, define a narrow payload ID for a specific test purpose and record the exact data class, source, destination repository/workflow, trusted runner identity, authorization reference, retention, file/byte limits, and expected source hashes where available. Use separate registrations when the purpose, destination, source set, or authorization differs. Do not create a broad catch-all payload for an entire game, project, or collection of upstream repositories.
+
+The intended testing sequence is incremental: identify a Portwatch VI reference; record its provenance and applicable licence/permissions in the consuming project; implement and review the port there; define a named regression or comparison case; select the smallest fixture corpus that case requires; deliver it through this broker only when its exact CI use is authorized; and retain only approved, sanitized test results. Synthetic fixtures remain appropriate for hermetic tests. Non-synthetic fixtures are also possible, but only with explicit authorization covering the exact use and retention.
+
+Raw runtime traces and access profiles need separate handling from ordinary test fixtures. In particular, `access.json` can expose title-relative paths, offsets, frequencies, and timing patterns, while `access.txt` can contain raw process addresses. Keep those profiles local by default; do not register them as transferable payloads unless a separate sanitization and authorization decision explicitly covers their contents and destination.
+
+The receiver's verified output is an input to the consuming project's test job, not proof that the port passed. The OpenEra/SixEra workflow must still select the intended candidate revision, run its own tests, compare against the appropriate baseline, and publish only non-sensitive approved results. Do not execute unreviewed pull-request code while restricted plaintext is present.
+
+For OpenEra/SixEra specifically, the objective is to measure competing approaches against one another and select the fastest approach that passes the consuming project's correctness/accuracy gates. This broker only supplies authorized inputs; it does not measure correctness, collect benchmark timings, rank candidate implementations, or decide a winner. SixEra's current policy prohibits game content and title-derived captures in GitHub CI, so this broker must not be used to move those materials to a hosted runner. Use synthetic fixtures in CI and keep actual-title A/B measurements, captures, and raw profiles local. A non-synthetic CI payload is eligible only when it is not prohibited by the consuming repository's policy and its exact source/data class, purpose, destination, runner/workflow identity, and retention are explicitly authorized.
+
 ## Why Magic Wormhole
 
 Use the upstream `magic-wormhole` Python implementation:
@@ -63,7 +83,7 @@ The provided `.github/workflows/payload-request.yml` is intentionally `workflow_
 
 Configure required reviewers for the `payload-access` environment and protect `main`. Configure the repository variables `REPACK_UPLOAD_BROKER_URL` and `REPACK_UPLOAD_BROKER_PUBLIC_KEY`. The public key is not a secret; the private key remains local.
 
-The workflow has only `contents: read` and `id-token: write`; it needs no PAT, GitHub App private key, repository write permission, Actions secret, or cloud-storage credential. Deny fork pull requests, Dependabot events, `pull_request_target`, and unreviewed refs. Do not execute untrusted candidate code while decrypted plaintext is present.
+The workflow grants `contents: read` at workflow scope and grants `id-token: write` only to the dedicated receiver job; it needs no PAT, GitHub App private key, repository write permission, Actions secret, or cloud-storage credential. Deny fork pull requests, Dependabot events, `pull_request_target`, and unreviewed refs. Do not execute untrusted candidate code while decrypted plaintext is present.
 
 The broker is intentionally single-transfer-at-a-time at first. It rejects duplicate run attempts and keeps two deadlines: a one-time code redemption lease (default 5 minutes, hard maximum 10 minutes) and a transfer deadline (default 1 hour, hard maximum 2 hours), both capped by the registry's authorized retention. A restart kills active sessions; the same run attempt cannot replay its request, and a new workflow attempt must allocate a new code.
 
@@ -146,6 +166,12 @@ Still requires local end-to-end validation:
 - validate the protected workflow against the repository's actual OIDC claims and branch/environment protection.
 
 Do not report the feature as ready until both peers can complete an end-to-end encrypted transfer, the one-time control lease expires/revokes correctly, and the exact trusted workflow passes its integration checks.
+
+## Bootstrap merge validation — 2026-12-26
+
+The fail-closed workflow scaffold was merged to `main` at `b023b32d38d9cd93074a4ef52b7dce9516917e7b`. The post-merge unit/security workflow run [52072085342](https://github.com/HelaFaye/repack.upload/actions/runs/52072085342) completed successfully. The merge and green repository CI validate the code and test suite only; they do not demonstrate a configured GitHub Environment, real OIDC claim exchange, reverse tunnel, live Magic Wormhole session, or payload authorization.
+
+The workflow now keeps `id-token: write` at the receiver-job level rather than granting it at workflow scope. The local workflow SHA allowlist must be updated to the actual protected workflow revision printed by the safe bootstrap dispatch before any broker URL is configured.
 
 
 ## Engineering validation — 2026-12-26

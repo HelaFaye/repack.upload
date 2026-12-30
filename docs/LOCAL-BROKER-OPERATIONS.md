@@ -1,6 +1,6 @@
 # Local broker deployment and first-transfer runbook
 
-**Status:** Preparation procedure. This document does not authorize any payload or claim that a live transfer has passed.
+**Status:** The fail-closed bootstrap scaffold is merged on `main` at `b023b32d38d9cd93074a4ef52b7dce9516917e7b`; post-merge unit/security CI run [52072085342](https://github.com/HelaFaye/repack.upload/actions/runs/52072085342) completed successfully. This validates the repository test suite only. It does not authorize a payload or establish that GitHub Environment protection, local broker configuration, a reverse tunnel, or a live transfer has been configured or tested.
 
 The broker runs on the machine that holds the registered source files. It listens on loopback; the HTTPS reverse tunnel carries sealed control envelopes only. The payload data plane uses Magic Wormhole Transit with file-level authenticated encryption applied before Transit. Transit is configured relay-only to prevent a peer from selecting arbitrary network destinations.
 
@@ -14,7 +14,13 @@ The broker runs on the machine that holds the registered source files. It listen
 | 4. Protect GitHub | Environment review, branch protection and environment variables | No workflow run can retrieve data without approval |
 | 5. Start broker | Loopback API and configured tunnel | Health endpoint returns 204 |
 | 6. First transfer | One registered, explicitly approved payload | Run only after all prior gates |
-| 7. Reliability tests | Expiry, cancellation, interruption, restart and cleanup | Keep PR draft until complete |
+| 7. Reliability tests | Expiry, cancellation, interruption, restart and cleanup | Keep payload disabled until all acceptance tests pass |
+
+## Current repository and deployment status
+
+The bootstrap workflow scaffold is merged on `main` at `b023b32d38d9cd93074a4ef52b7dce9516917e7b`. Its post-merge unit/security check passed in run [52072085342](https://github.com/HelaFaye/repack.upload/actions/runs/52072085342). This is not a live-transfer result.
+
+The operator-side gates remain open until independently completed: create and protect `payload-access`; verify branch protection; create the local private key and registry; configure the exact workflow SHA pin; install and preflight the broker; configure and verify the HTTPS tunnel and matching Wormhole relays; then perform the protected two-peer transfer and reliability tests. Do not infer that any of these settings exist from the successful repository CI run.
 
 ## 1. Install on the source machine
 
@@ -74,15 +80,15 @@ GitHub's OIDC `workflow_sha` claim identifies the commit SHA for the workflow fi
 
 GitHub requires a `workflow_dispatch` workflow file to exist on the default branch before that event can run. It also creates an Environment automatically when a workflow references a missing Environment, but that automatically created Environment has no protection rules. Configure the `payload-access` Environment and its branch/reviewer protections in Section 6 **before** the first run. See [GitHub workflow_dispatch requirements](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) and [GitHub Environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
 
-This means the live-test sequence has a deliberate fail-closed bootstrap merge:
+The fail-closed bootstrap scaffold is already merged on `main`. The remaining bootstrap sequence is deliberately ordered so that publishing the workflow does not itself grant access to local files:
 
-1. Review the PR and require its exact-head push and PR CI to pass.
-2. Before merging, create and protect `payload-access`, but do not add `REPACK_UPLOAD_BROKER_URL` yet. Keep the local example registry unapproved (`approved: false`) and do not start the broker.
-3. Merge the scaffold to `main` only after that review. It is safe to bootstrap because, without the broker URL variable, the workflow exits before invoking the receiver client; no OIDC token is requested and no broker request or payload transfer occurs.
-4. Dispatch the workflow on `main`, approve the Environment job, provide a harmless placeholder payload ID, and copy the SHA printed by **Identify protected workflow revision**. That step prints only `github.workflow_sha`; it does not request or print an OIDC token.
-5. Put that SHA into the local config's `oidc.workflow_shas` list. Run preflight. Only after the key, registry, relay/tunnel, and Environment checks are ready should you add `REPACK_UPLOAD_BROKER_URL` (plus the public key and relay variables) and explicitly approve a payload.
+1. Create and protect the `payload-access` Environment before any dispatch. Add required reviewers, restrict deployment branches to `main`, and retain reviewed branch protection on `main`.
+2. Keep `REPACK_UPLOAD_BROKER_URL` unset. Keep every private registry entry unapproved (`approved: false`), and do not start the broker or tunnel.
+3. Dispatch **Request protected test payload** on `main` using a harmless placeholder payload ID, then approve the Environment job. The **Identify protected workflow revision** step prints only `github.workflow_sha`. The next step exits because the broker URL is unset, before invoking the receiver client. No OIDC token is requested by the application, no broker request is sent, and no payload is transferred.
+4. Put the printed workflow SHA into the local config's `oidc.workflow_shas` list and run preflight. The SHA must come from the protected workflow revision actually dispatched; do not pin a PR head or guess another commit.
+5. Only after the private key, local registry, relay/tunnel, Environment protection, and preflight are ready should you add `REPACK_UPLOAD_BROKER_URL` and the other Environment variables. Approve one exact payload only after its source, data class, purpose, destination, CI use, and retention are authorized.
 
-Do not pin the PR head or guess based on a different branch. If the protected workflow file changes later, review the new workflow revision and update the private broker allowlist before enabling access again.
+The workflow grants `id-token: write` only to the dedicated receiver job. That permission allows the job to request an OIDC token; it does not cause a token to be issued automatically. If the protected workflow file changes later, review the new workflow revision and update the private broker allowlist before enabling access again.
 
 ## 4. Create the private payload registry
 
