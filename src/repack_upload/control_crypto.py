@@ -11,6 +11,8 @@ from pathlib import Path
 from nacl.exceptions import CryptoError
 from nacl.public import PrivateKey, PublicKey, SealedBox
 
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
+
 
 class ControlEnvelopeError(ValueError):
     """An encrypted broker control envelope is invalid."""
@@ -43,7 +45,11 @@ def generate_control_keypair(private_path: str | Path) -> str:
     configuration (for example, a GitHub Actions repository variable).
     """
     private_path = Path(private_path)
+    if has_link_or_reparse_component(private_path.parent):
+        raise ControlEnvelopeError("private-key directory or an ancestor is a link or reparse point")
     private_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if has_link_or_reparse_component(private_path.parent):
+        raise ControlEnvelopeError("private-key directory changed to a link or reparse point")
     key = PrivateKey.generate()
     encoded_private = base64.b64encode(bytes(key)).decode("ascii") + "\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -65,8 +71,10 @@ def generate_control_keypair(private_path: str | Path) -> str:
 def load_control_private_key(path: str | Path) -> PrivateKey:
     path = Path(path)
     try:
+        if has_link_or_reparse_component(path):
+            raise OSError("key path contains a link or reparse point")
         info = os.lstat(path)
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        if is_link_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
             raise ControlEnvelopeError("broker private key must be a regular file, not a symlink")
         mode = stat.S_IMODE(info.st_mode)
         if os.name == "posix" and mode & 0o077:
