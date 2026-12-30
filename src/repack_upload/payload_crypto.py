@@ -21,6 +21,8 @@ import stat
 import struct
 import tempfile
 from pathlib import Path
+
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
 from typing import BinaryIO
 
 from cryptography.exceptions import InvalidTag
@@ -113,8 +115,10 @@ def _validate_filename(filename: str) -> None:
 
 def _open_regular_source(path: os.PathLike | str) -> tuple[int, os.stat_result]:
     source = os.fspath(path)
+    if has_link_or_reparse_component(source):
+        raise PayloadCryptoError("source path contains a link or reparse point")
     before = os.lstat(source)
-    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+    if is_link_or_reparse_point(before) or not stat.S_ISREG(before.st_mode):
         raise PayloadCryptoError("source must be a regular, non-symlink file")
 
     flags = os.O_RDONLY
@@ -169,7 +173,11 @@ def _hash_and_count(source: BinaryIO) -> tuple[str, int]:
 def _exclusive_output(path: os.PathLike | str) -> tuple[int, str]:
     destination = os.fspath(path)
     parent = os.path.dirname(os.path.abspath(destination))
+    if has_link_or_reparse_component(parent):
+        raise PayloadCryptoError("destination parent or an ancestor is a link or reparse point")
     os.makedirs(parent, mode=0o700, exist_ok=True)
+    if has_link_or_reparse_component(parent):
+        raise PayloadCryptoError("destination parent changed to a link or reparse point")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
@@ -369,8 +377,10 @@ def decrypt_file(
     _validate_key(key)
     header, nonce_prefix, header_tag = _parse_manifest(manifest)
     ciphertext_source = os.fspath(ciphertext_path)
+    if has_link_or_reparse_component(ciphertext_source):
+        raise PayloadCryptoError("ciphertext source path contains a link or reparse point")
     before = os.lstat(ciphertext_source)
-    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+    if is_link_or_reparse_point(before) or not stat.S_ISREG(before.st_mode):
         raise PayloadCryptoError("ciphertext source must be a regular, non-symlink file")
 
     source_flags = os.O_RDONLY
