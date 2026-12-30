@@ -129,10 +129,13 @@ def _open_regular_source(path: os.PathLike | str) -> tuple[int, os.stat_result]:
     fd = os.open(source, flags)
     try:
         opened = os.fstat(fd)
-        if not stat.S_ISREG(opened.st_mode):
-            raise PayloadCryptoError("opened source is not a regular file")
-        if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
-            raise PayloadCryptoError("source changed while it was being opened")
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or is_link_or_reparse_point(opened)
+            or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
+            or has_link_or_reparse_component(source)
+        ):
+            raise PayloadCryptoError("source changed or resolved through a link/reparse point")
         return fd, opened
     except Exception:
         os.close(fd)
@@ -183,6 +186,8 @@ def _exclusive_output(path: os.PathLike | str) -> tuple[int, str]:
         flags |= os.O_BINARY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    if has_link_or_reparse_component(parent):
+        raise PayloadCryptoError("destination parent changed before file creation")
     fd = os.open(destination, flags, 0o600)
     return fd, destination
 
@@ -396,9 +401,11 @@ def decrypt_file(
         opened = os.fstat(source_fd)
         if (
             not stat.S_ISREG(opened.st_mode)
+            or is_link_or_reparse_point(opened)
             or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
+            or has_link_or_reparse_component(ciphertext_source)
         ):
-            raise PayloadCryptoError("ciphertext source changed while it was opened")
+            raise PayloadCryptoError("ciphertext source changed or resolved through a link/reparse point")
 
         output_fd, destination = _exclusive_output(plaintext_path)
         output_created = True
