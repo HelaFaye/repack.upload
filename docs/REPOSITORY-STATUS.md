@@ -21,7 +21,7 @@ The code includes the bundle and file-encryption primitives, GitHub OIDC validat
 - OIDC permission is scoped to the protected `receive-payload` job, rather than the whole workflow.
 - README, CI payload contract and local broker operations docs now state the OpenEra/SixEra fixture-delivery boundary. The consumer repositories retain their own source review, data policy, correctness and performance gates. SixEra's prohibition on title-derived content in hosted CI remains controlling.
 
-Post-merge `main` CI run [#52723890722](https://github.com/HelaFaye/repack.upload/actions/runs/52723890722) was queued when this status was updated; its result must be checked before treating post-merge CI as complete.
+Post-merge `main` CI run [#52723890722](https://github.com/HelaFaye/repack.upload/actions/runs/52723890722) completed successfully; its unit/security job reported **78 passed**. This status-document update was committed as `ea9aca98a5590a463867e2c571a247c20775f064`; its workflow run [#52723953678](https://github.com/HelaFaye/repack.upload/actions/runs/52723953678) also completed successfully.
 
 ## Deployment and security status
 
@@ -35,14 +35,27 @@ Post-merge `main` CI run [#52723890722](https://github.com/HelaFaye/repack.uploa
 
 The Environment, key, registry, workflow SHA allowlist, tunnel, relays and payload approvals have not been confirmed configured. Do not infer any of them from repository CI. No payload is approved by this documentation. Non-synthetic fixtures are possible only with explicit authorization for the exact data class, purpose, source, destination, workflow identity and retention. SixEra's separate prohibition on title-derived data in hosted CI remains controlling for SixEra.
 
+## Security review follow-up — Windows path policy
+
+A source review after PR #2 identified a **Windows reparse-point coverage gap**; no source-code change has been made for it yet.
+
+- `src/repack_upload/bundle.py::_source_fd` uses `lstat`/`S_ISLNK` in its fallback path for platforms without POSIX `dir_fd` and `O_NOFOLLOW` support. It does not inspect `st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT` for each path component.
+- `src/repack_upload/preflight.py`'s path-component helper and directory/file checks likewise test symbolic-link mode but not the Windows reparse-point attribute.
+- `src/repack_upload/wormhole_transfer.py::_prepare_output_directory` checks the destination directory's symlink mode, but not reparse-point ancestors.
+- `.github/workflows/tests.yml` currently runs only on `ubuntu-latest`; the Windows junction/reparse path is not exercised by CI.
+
+Python 3.11's `os.stat_result` exposes `st_file_attributes` and `st_reparse_tag` on Windows; the `FILE_ATTRIBUTE_REPARSE_POINT` bit is `0x0400`. Therefore a junction/reparse-point entry may be a directory entry without satisfying `S_ISLNK`, so the current checks do not meet the repository's documented requirement to reject reparse points. See the [Python 3.11 `os` documentation](https://docs.python.org/3.11/library/os.html).
+
+**Required before claiming Windows path-policy support:** centralize link/reparse detection; apply it to every existing component of source, config, registry, key, staging and receiver paths; add real junction tests on Windows; and run the unit/security suite on a Windows runner. Until that is completed and CI passes, do not run the source broker or receive restricted payloads on a Windows filesystem. Linux-only local use remains subject to all other deployment and authorization gates above; no live transfer has been tested.
+
 ## Measurement boundary
 
 repack.upload delivers approved fixtures; it does not measure correctness, benchmark candidate implementations, compare performance, or select a winner. The OpenEra/SixEra experiment pipeline must own those responsibilities.
 
 ## Next sequence
 
-1. Verify post-merge `main` CI run #52723890722.
-2. On the trusted source machine, install the reviewed `main` revision and run `repack-upload preflight --config /secure/path/broker-config.json`; optionally validate one payload registration only after its exact authorization is documented. Preflight does not start services, read payload contents, hash source bytes, or transfer data.
+1. Complete the Windows reparse-point hardening and add passing Windows CI before claiming Windows path-policy support.
+2. On the trusted Linux source machine, install the reviewed `main` revision and run `repack-upload preflight --config /secure/path/broker-config.json`; optionally validate one registered payload only after its exact authorization is documented. Preflight does not start services, read payload contents, hash source bytes, or transfer data.
 3. Before any receiver dispatch, configure and verify the `payload-access` Environment, workflow SHA allowlist, private local key/registry, tunnel and identical approved relays. Keep the broker URL unset and all payload registrations unapproved until those gates are satisfied.
 4. Perform the harmless, explicitly authorized two-peer first transfer and record all acceptance checks; then test expiry, cancellation, interruption, restart recovery and best-effort cleanup.
 5. Keep real payloads, keys, registries, tokens and sensitive profiles out of the public repository, logs, caches and artifacts.
