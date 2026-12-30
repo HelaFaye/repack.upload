@@ -11,6 +11,8 @@ import stat
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+from .path_policy import has_link_or_reparse_component, is_link_or_reparse_point
 from typing import Iterable
 
 
@@ -59,6 +61,9 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
         directory_flags |= os.O_BINARY
         nofollow |= os.O_BINARY
 
+    if has_link_or_reparse_component(root):
+        raise BundleError("source_root or an ancestor is a link or reparse point")
+
     # On POSIX, walk each component relative to an already-open directory
     # descriptor. O_NOFOLLOW on every component closes the parent-symlink
     # race left by checking path strings before a normal open().
@@ -104,13 +109,13 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
 
     # Conservative fallback for platforms without dir_fd/O_NOFOLLOW support.
     root_stat = os.lstat(root)
-    if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
+    if is_link_or_reparse_point(root_stat) or not stat.S_ISDIR(root_stat.st_mode):
         raise BundleError("source_root must be a real directory, not a symlink")
     current = root
     for part in candidate.parts:
         current = current / part
         item = os.lstat(current)
-        if stat.S_ISLNK(item.st_mode):
+        if is_link_or_reparse_point(item):
             raise BundleError(f"symlinks are not permitted in source path: {relative}")
     before = os.lstat(current)
     if not stat.S_ISREG(before.st_mode):
@@ -164,7 +169,11 @@ def build_bundle(
         normalized.append((item, archive_path))
 
     destination = Path(destination)
+    if has_link_or_reparse_component(destination.parent):
+        raise BundleError("destination parent or an ancestor is a link or reparse point")
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if has_link_or_reparse_component(destination.parent):
+        raise BundleError("destination parent changed to a link or reparse point")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
