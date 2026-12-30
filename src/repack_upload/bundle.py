@@ -122,9 +122,14 @@ def _source_fd(root: Path, relative: str) -> tuple[int, os.stat_result]:
         raise BundleError(f"source must be a regular file: {relative}")
     fd = os.open(current, flags)
     opened = os.fstat(fd)
-    if not stat.S_ISREG(opened.st_mode) or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+    if (
+        not stat.S_ISREG(opened.st_mode)
+        or is_link_or_reparse_point(opened)
+        or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)
+        or has_link_or_reparse_component(current)
+    ):
         os.close(fd)
-        raise BundleError(f"source changed while opening: {relative}")
+        raise BundleError(f"source changed or resolved through a link/reparse point: {relative}")
     if getattr(opened, "st_nlink", 1) > 1:
         os.close(fd)
         raise BundleError(f"hard-linked source files are not permitted: {relative}")
