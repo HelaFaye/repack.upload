@@ -184,6 +184,8 @@ def build_bundle(
         flags |= os.O_BINARY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    if has_link_or_reparse_component(destination.parent):
+        raise BundleError("destination parent changed before bundle creation")
     out_fd = os.open(destination, flags, 0o600)
     created = True
 
