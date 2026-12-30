@@ -80,13 +80,13 @@ def _prepare_output_directory(path: str | Path) -> Path:
     directory = Path(path)
     try:
         if has_link_or_reparse_component(directory):
-            raise OSError("output path contains a link or reparse point")
+            raise WormholeTransferError("receiver output must be a real directory, not a symlink or reparse point")
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if has_link_or_reparse_component(directory):
-            raise OSError("output path changed to a link or reparse point")
+            raise WormholeTransferError("receiver output directory changed to a symlink or reparse point")
         metadata = directory.lstat()
         if is_link_or_reparse_point(metadata) or not stat.S_ISDIR(metadata.st_mode):
-            raise WormholeTransferError("receiver output must be a real directory, not a symlink")
+            raise WormholeTransferError("receiver output must be a real directory, not a symlink or reparse point")
         os.chmod(directory, 0o700)
     except WormholeTransferError:
         raise
