@@ -1,6 +1,6 @@
 # repack.upload repository code status
 
-Last verified: 2026-12-30
+Last verified: 2027-01-02
 
 ## Repository role
 
@@ -33,7 +33,7 @@ Post-merge `main` CI run [#52723890722](https://github.com/HelaFaye/repack.uploa
 - Configure and verify the HTTPS reverse tunnel and matching approved Magic Wormhole mailbox/Transit relays on both peers.
 - Run read-only preflight; only after all gates pass, perform an explicitly authorized harmless first transfer and reliability tests (expiry, cancellation, interruption, restart and cleanup).
 
-The Environment, key, registry, workflow SHA allowlist, tunnel, relays and payload approvals have not been confirmed configured. Do not infer any of them from repository CI. No payload is approved by this documentation. Non-synthetic fixtures are possible only with explicit authorization for the exact data class, purpose, source, destination, workflow identity and retention. SixEra's separate prohibition on title-derived data in hosted CI remains controlling for SixEra.
+The Environment, key, registry, workflow SHA allowlist, tunnel, relays and payload approvals are not confirmed configured from the available repository and CI evidence. Do not infer any of them from repository CI. No payload is approved by this documentation. Non-synthetic fixtures are possible only with explicit authorization for the exact data class, purpose, source, destination, workflow identity and retention. SixEra's separate prohibition on title-derived data in hosted CI remains controlling for SixEra.
 
 ## Security review follow-up — Windows path policy
 
@@ -67,10 +67,18 @@ modes. Keep the local source broker on a trusted POSIX host (Linux/macOS) until 
 ACL implementation and tests exist. Windows CI currently validates the path policy, not
 a Windows-hosted broker deployment.
 
-No local broker key, private registry, protected `payload-access` Environment, exact
-workflow SHA allowlist, tunnel, paired relay, or payload authorization has been configured
-or validated. No live transfer has been run. The local deployment and explicit data
-authorization gates documented above remain mandatory.
+## Current mainline CI and receiver-workflow check
+
+The current `main` head is
+[`9fe99c187e2474b08ff7dd87433f49e7f8aa1b16`](https://github.com/HelaFaye/repack.upload/commit/9fe99c187e2474b08ff7dd87433f49e7f8aa1b16),
+committed on 2026-12-30. Its push-triggered unit/security run
+[#52727886461](https://github.com/HelaFaye/repack.upload/actions/runs/52727886461)
+completed successfully on both `ubuntu-latest` and `windows-latest`.
+
+No `workflow_dispatch` run is recorded for that `main` head. The protected payload
+workflow is a manual-only workflow, so the ordinary green unit/security matrix does not
+prove that the receiver workflow, local broker, protected Environment, OIDC policy, tunnel,
+relay pairing or transfer path has been exercised. **No live transfer has been run.**
 
 ## Measurement boundary
 
@@ -78,8 +86,9 @@ repack.upload delivers approved fixtures; it does not measure correctness, bench
 
 ## Next sequence
 
-1. Complete the Windows reparse-point hardening and add passing Windows CI before claiming Windows path-policy support.
+1. **Windows reparse-point hardening is complete.** PR #3 is merged and exact-head CI passed on Windows and Ubuntu. Do not treat this path-policy validation as Windows broker-deployment support; the Windows ACL limitation above remains.
 2. On the trusted Linux source machine, install the reviewed `main` revision and run `repack-upload preflight --config /secure/path/broker-config.json`; optionally validate one registered payload only after its exact authorization is documented. Preflight does not start services, read payload contents, hash source bytes, or transfer data.
 3. Before any receiver dispatch, configure and verify the `payload-access` Environment, workflow SHA allowlist, private local key/registry, tunnel and identical approved relays. Keep the broker URL unset and all payload registrations unapproved until those gates are satisfied.
-4. Perform the harmless, explicitly authorized two-peer first transfer and record all acceptance checks; then test expiry, cancellation, interruption, restart recovery and best-effort cleanup.
-5. Keep real payloads, keys, registries, tokens and sensitive profiles out of the public repository, logs, caches and artifacts.
+4. After the gates pass, use a small, explicitly authorized harmless payload for the two-peer first transfer and record every acceptance check. Do not treat successful transfer as fixture correctness or permission to use the payload for another purpose.
+5. Then test code and transfer expiry, cancellation, receiver disappearance, interruption, replay rejection, restart recovery, retry with a new workflow attempt/code, and best-effort cleanup.
+6. Keep real payloads, keys, registries, tokens and sensitive profiles out of the public repository, logs, caches and artifacts.
