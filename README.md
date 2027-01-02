@@ -22,7 +22,7 @@ This repository owns policy checks and transfer staging. Archive parsing, source
 
 ## OpenEra and SixEra test integration
 
-`repack.upload` is shared policy-checked fixture delivery for the broader OpenEra/SixEra port-testing effort. Portwatch VI is a reference-discovery input; OpenEra and SixEra retain their own port provenance, source review, build/test logic, compatibility decisions, and acceptance gates. OpenEra's original `CONTRIBUTING.md` remains binding, while SixEra can host broader experiments and comparisons.
+`repack.upload` is shared policy-checked input delivery for VIctory, SixEra, and OpenEra testing against user-authorized real game data, without openly distributing plaintext assets. Portwatch VI is a reference-discovery input; OpenEra and SixEra retain their own port provenance, source review, build/test logic, compatibility decisions, and acceptance gates. OpenEra's original `CONTRIBUTING.md` remains binding, while SixEra can host broader experiments and comparisons.
 
 The local broker delivers only narrowly registered and explicitly authorized test payloads to protected CI. It does not select upstream code, validate port correctness, run the consuming projects' test matrices, or make a successful transfer equivalent to a passing test. See [the OpenEra/SixEra fixture integration contract](docs/CI-TEST-PAYLOADS.md#openera-and-sixera-test-infrastructure-role).
 
