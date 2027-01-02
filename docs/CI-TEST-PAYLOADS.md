@@ -8,7 +8,7 @@ Let trusted CI runners receive approved test payloads from the user's source mac
 
 A payload may be non-synthetic. Non-synthetic use is an explicit, auditable authorization for the exact file class, purpose, source, destination, CI workflow, and retention. Encryption does not create permission to copy or distribute a file.
 
-## OpenEra and SixEra test-infrastructure role
+## VIctory, OpenEra and SixEra test-infrastructure role
 
 `repack.upload` is the **policy and fixture-delivery plane** for the wider OpenEra/SixEra testing effort. It is not the porting framework, archive parser, benchmark runner, compatibility matrix, or source of truth for upstream code selection.
 
