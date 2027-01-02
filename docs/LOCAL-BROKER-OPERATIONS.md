@@ -1,6 +1,6 @@
 # Local broker deployment and first-transfer runbook
 
-**Status:** The fail-closed bootstrap scaffold is merged on `main` at `b023b32d38d9cd93074a4ef52b7dce9516917e7b`; post-merge unit/security CI run [52072085342](https://github.com/HelaFaye/repack.upload/actions/runs/52072085342) completed successfully. This validates the repository test suite only. It does not authorize a payload or establish that GitHub Environment protection, local broker configuration, a reverse tunnel, or a live transfer has been configured or tested.
+**Status:** The fail-closed bootstrap scaffold is merged on `main` at `b023b32d38d9cd93074a4ef52b7dce9516917e7b`. The current `main` head is [`e5346a3ae25d1c78530e44d8c0642a1e12213e26`](https://github.com/HelaFaye/repack.upload/commit/e5346a3ae25d1c78530e44d8c0642a1e12213e26); post-merge unit/security CI run [#53269964767](https://github.com/HelaFaye/repack.upload/actions/runs/53269964767) passed on Ubuntu and Windows. No protected receiver `workflow_dispatch` or live transfer is recorded. CI validates the repository test suite only; it does not authorize a payload or establish that GitHub Environment protection, local broker configuration, a reverse tunnel, or a live transfer has been configured or tested.
 
 The broker runs on the machine that holds the registered source files. It listens on loopback; the HTTPS reverse tunnel carries sealed control envelopes only. The payload data plane uses Magic Wormhole Transit with file-level authenticated encryption applied before Transit. Transit is configured relay-only to prevent a peer from selecting arbitrary network destinations.
 
@@ -18,9 +18,9 @@ The broker runs on the machine that holds the registered source files. It listen
 
 ## Current repository and deployment status
 
-The bootstrap workflow scaffold is merged on `main` at `b023b32d38d9cd93074a4ef52b7dce9516917e7b`. Its post-merge unit/security check passed in run [52072085342](https://github.com/HelaFaye/repack.upload/actions/runs/52072085342). This is not a live-transfer result.
+The bootstrap workflow scaffold is merged on `main` at `b023b32d38d9cd93074a4ef52b7dce9516917e7b`. The current `main` head is [`e5346a3ae25d1c78530e44d8c0642a1e12213e26`](https://github.com/HelaFaye/repack.upload/commit/e5346a3ae25d1c78530e44d8c0642a1e12213e26); post-merge unit/security run [#53269964767](https://github.com/HelaFaye/repack.upload/actions/runs/53269964767) passed on both Ubuntu and Windows. No `workflow_dispatch` run is recorded for the current main head, and no live transfer is claimed. These CI results validate the unit/security suite only.
 
-The operator-side gates remain open until independently completed: create and protect `payload-access`; verify branch protection; create the local private key and registry; configure the exact workflow SHA pin; install and preflight the broker; configure and verify the HTTPS tunnel and matching Wormhole relays; then perform the protected two-peer transfer and reliability tests. Do not infer that any of these settings exist from the successful repository CI run.
+The operator-side gates remain open until independently completed: create and protect `payload-access`; verify branch protection; create the local private key and registry; obtain and configure the exact workflow SHA pin; install and preflight the broker; configure and verify the HTTPS tunnel and matching Wormhole relays; then perform the protected two-peer transfer and reliability tests. Do not infer that any of these settings exist from repository CI.
 
 ## 1. Install on the source machine
 
