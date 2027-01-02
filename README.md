@@ -20,7 +20,7 @@ This repository currently defines policy and the interchange contract only. Draf
 
 This repository owns policy checks and transfer staging. Archive parsing, source-offset-to-entry mapping, and archive rewriting belong in an explicit integration with [vicerpf](https://github.com/HelaFaye/vicerpf), not a second archive implementation here.
 
-## OpenEra and SixEra test integration
+## VIctory, OpenEra and SixEra test integration
 
 `repack.upload` is shared policy-checked input delivery for VIctory, SixEra, and OpenEra testing against user-authorized real game data, without openly distributing plaintext assets. Portwatch VI is a reference-discovery input; OpenEra and SixEra retain their own port provenance, source review, build/test logic, compatibility decisions, and acceptance gates. OpenEra's original `CONTRIBUTING.md` remains binding, while SixEra can host broader experiments and comparisons.
 
