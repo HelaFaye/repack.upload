@@ -12,7 +12,7 @@ The protected encrypted CI payload broker bootstrap was merged in PR #1 at commi
 
 The code includes the bundle and file-encryption primitives, GitHub OIDC validation, loopback broker API, sealed control envelopes, Magic Wormhole sender/receiver integration, relay-only Transit policy, and a protected workflow scaffold. Encryption is applied before transfer; the broker uses a local authorization registry and exact workflow-revision allowlist.
 
-## OpenEra/SixEra integration
+## VIctory/OpenEra/SixEra integration
 
 [PR #2](https://github.com/HelaFaye/repack.upload/pull/2) was merged into `main` on 2026-12-30 as [`790f57b5fc319ac6388df226ff86601eadff3e9f`](https://github.com/HelaFaye/repack.upload/commit/790f57b5fc319ac6388df226ff86601eadff3e9f).
 
