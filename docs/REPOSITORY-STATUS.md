@@ -12,14 +12,14 @@ The protected encrypted CI payload broker bootstrap was merged in PR #1 at commi
 
 The code includes the bundle and file-encryption primitives, GitHub OIDC validation, loopback broker API, sealed control envelopes, Magic Wormhole sender/receiver integration, relay-only Transit policy, and a protected workflow scaffold. Encryption is applied before transfer; the broker uses a local authorization registry and exact workflow-revision allowlist.
 
-## OpenEra/SixEra integration
+## VIctory/OpenEra/SixEra integration
 
 [PR #2](https://github.com/HelaFaye/repack.upload/pull/2) was merged into `main` on 2026-12-30 as [`790f57b5fc319ac6388df226ff86601eadff3e9f`](https://github.com/HelaFaye/repack.upload/commit/790f57b5fc319ac6388df226ff86601eadff3e9f).
 
 - Exact PR head: `e74302555f7665d6aed865bc98a403b2f1fafa7e`.
 - Exact-head CI: [run #52072951633](https://github.com/HelaFaye/repack.upload/actions/runs/52072951633), successful; the unit/security suite reported 78 passed.
 - OIDC permission is scoped to the protected `receive-payload` job, rather than the whole workflow.
-- README, CI payload contract and local broker operations docs now state the OpenEra/SixEra fixture-delivery boundary. The consumer repositories retain their own source review, data policy, correctness and performance gates. SixEra's prohibition on title-derived content in hosted CI remains controlling.
+- README, CI payload contract and local broker operations docs now define the shared VIctory/SixEra/OpenEra real-data test-delivery objective. Each consumer repository must explicitly authorize its own protected real-data test path; source review, clean-room/provenance, correctness and performance gates remain independent.
 
 Post-merge `main` CI run [#52723890722](https://github.com/HelaFaye/repack.upload/actions/runs/52723890722) completed successfully; its unit/security job reported **78 passed**. This status-document update was committed as `ea9aca98a5590a463867e2c571a247c20775f064`; its workflow run [#52723953678](https://github.com/HelaFaye/repack.upload/actions/runs/52723953678) also completed successfully.
 
@@ -33,7 +33,7 @@ Post-merge `main` CI run [#52723890722](https://github.com/HelaFaye/repack.uploa
 - Configure and verify the HTTPS reverse tunnel and matching approved Magic Wormhole mailbox/Transit relays on both peers.
 - Run read-only preflight; only after all gates pass, perform an explicitly authorized harmless first transfer and reliability tests (expiry, cancellation, interruption, restart and cleanup).
 
-The Environment, key, registry, workflow SHA allowlist, tunnel, relays and payload approvals are not confirmed configured from the available repository and CI evidence. Do not infer any of them from repository CI. No payload is approved by this documentation. Non-synthetic fixtures are possible only with explicit authorization for the exact data class, purpose, source, destination, workflow identity and retention. SixEra's separate prohibition on title-derived data in hosted CI remains controlling for SixEra.
+The Environment, key, registry, workflow SHA allowlist, tunnel, relays and payload approvals are not confirmed configured from the available repository and CI evidence. Do not infer any of them from repository CI. No payload is approved by this documentation. Non-synthetic fixtures are possible only with explicit authorization for the exact data class, purpose, source, destination, workflow identity, decryption path and retention. Consumer-specific policy amendments remain required before real-title data may be used in hosted CI.
 
 ## Security review follow-up — Windows path policy
 
@@ -91,4 +91,4 @@ repack.upload delivers approved fixtures; it does not measure correctness, bench
 3. Before any receiver dispatch, configure and verify the `payload-access` Environment, workflow SHA allowlist, private local key/registry, tunnel and identical approved relays. Keep the broker URL unset and all payload registrations unapproved until those gates are satisfied.
 4. After the gates pass, use a small, explicitly authorized harmless payload for the two-peer first transfer and record every acceptance check. Do not treat successful transfer as fixture correctness or permission to use the payload for another purpose.
 5. Then test code and transfer expiry, cancellation, receiver disappearance, interruption, replay rejection, restart recovery, retry with a new workflow attempt/code, and best-effort cleanup.
-6. Keep real payloads, keys, registries, tokens and sensitive profiles out of the public repository, logs, caches and artifacts.
+6. Keep plaintext real payloads, keys, registries, tokens and raw sensitive profiles out of the public repository, logs, caches and artifacts. Encrypted ciphertext may be retained only under the approved separate-key, metadata-minimization and expiry rules; the current broker workflow has no artifact/cache persistence adapter.

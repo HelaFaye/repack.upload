@@ -170,7 +170,7 @@ Set these as **Environment variables** scoped to `payload-access`, not as secret
 | `REPACK_UPLOAD_MAILBOX_RELAY` | Same WSS mailbox relay used by broker |
 | `REPACK_UPLOAD_TRANSIT_RELAY` | Same TCP Transit relay used by broker |
 
-The private broker key, OIDC token, Wormhole code, per-transfer encryption key, and actual payload files do not belong in GitHub variables, secrets, logs, or workflow artifacts. The workflow requests `id-token: write` only for the receiver job; GitHub documents this permission as the required capability to request an OIDC token, not as repository write access. See the [OIDC workflow permission reference](https://docs.github.com/en/actions/reference/security/oidc).
+The private broker key, OIDC token, Wormhole code, per-transfer encryption key, and plaintext payloads do not belong in GitHub variables, logs, or workflow artifacts/caches. Ciphertext-only retention is permitted only under the separately authorized encrypted-persistence rules in `CI-TEST-PAYLOADS.md`; keep its key separate and short-lived. The workflow requests `id-token: write` only for the receiver job; GitHub documents this permission as the required capability to request an OIDC token, not as repository write access. See the [OIDC workflow permission reference](https://docs.github.com/en/actions/reference/security/oidc).
 
 ## 7. Start the broker and check health
 
@@ -199,7 +199,7 @@ Accept the first run only when all of the following are evidenced:
 6. The receiver verified ciphertext size/digest, every AEAD chunk, authenticated manifest, and plaintext digest/size.
 7. The sender received a matching ciphertext acknowledgement.
 8. Broker plaintext and ciphertext staging files were removed, or any cleanup failure was explicitly reported.
-9. The runner workspace contains the verified output only for the lifetime of the job; it is not uploaded as an artifact.
+9. The runner workspace contains the verified plaintext output only for the consuming job. The protected workflow removes `$RUNNER_TEMP/repack-upload` in an `if: always()` cleanup step. The current workflow does not persist ciphertext artifacts/caches; any future persistence path must be ciphertext-only and must not capture this decrypted directory.
 
 Then test code expiry, overall transfer expiry, cancellation, receiver disappearance, interruption, restart cleanup, same-run replay rejection, and retry using a new workflow run attempt and a new Wormhole code. The broker permits one active transfer at a time.
 
