@@ -79,3 +79,18 @@ jobs:
         run: |
           test -d "$RUNNER_TEMP/repack-upload"
           find "$RUNNER_TEMP/repack-upload" -maxdepth 1 -type f -name '*.zip' -printf '%f %s bytes\n'
+
+      # The verified ZIP is plaintext and exists only for this job's consumer.
+      # Never allow post-job artifact/cache handling to retain this directory.
+      - name: Remove runner-side plaintext payload staging
+        if: always()
+        shell: bash
+        run: |
+          target="${RUNNER_TEMP:?}/repack-upload"
+          if [[ -e "$target" || -L "$target" ]]; then
+            rm -rf -- "$target"
+          fi
+          if [[ -e "$target" || -L "$target" ]]; then
+            echo "Runner-side plaintext payload staging remains after cleanup" >&2
+            exit 1
+          fi
