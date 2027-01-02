@@ -26,7 +26,21 @@ Raw runtime traces and access profiles need separate handling from ordinary test
 
 The receiver's verified output is an input to the consuming project's test job, not proof that the port passed. The OpenEra/SixEra workflow must still select the intended candidate revision, run its own tests, compare against the appropriate baseline, and publish only non-sensitive approved results. Do not execute unreviewed pull-request code while restricted plaintext is present.
 
-For OpenEra/SixEra specifically, the objective is to measure competing approaches against one another and select the fastest approach that passes the consuming project's correctness/accuracy gates. This broker only supplies authorized inputs; it does not measure correctness, collect benchmark timings, rank candidate implementations, or decide a winner. SixEra's current policy prohibits game content and title-derived captures in GitHub CI, so this broker must not be used to move those materials to a hosted runner. Use synthetic fixtures in CI and keep actual-title A/B measurements, captures, and raw profiles local. A non-synthetic CI payload is eligible only when it is not prohibited by the consuming repository's policy and its exact source/data class, purpose, destination, runner/workflow identity, and retention are explicitly authorized.
+For VIctory, SixEra, and OpenEra, the objective is to test and compare implementations against the same user-authorized real title data while keeping the data confidential and narrowly scoped. This broker only supplies authorized inputs; it does not measure correctness, collect benchmark timings, rank candidate implementations, or decide a winner. Synthetic fixtures remain the default for hermetic CI. Real-title inputs may be used by a protected job only after the consuming repository's policy explicitly permits that use and the exact source/data class, test purpose, destination, runner/workflow identity, decryption path, and retention are authorized. Keep raw system-wide traces and access profiles local by default; a separately approved sanitized or encrypted copy is required for remote analysis.
+
+## Encrypted artifact and cache persistence
+
+The default receiver path is a live encrypted broker transfer, not a persistent artifact/cache service. A future cross-job or post-run handoff may use GitHub Actions artifacts, caches, or another object store for **ciphertext only**. Sensitive payload bytes may be retained there when the payload is authenticated-encrypted before the storage boundary, the decryption key is kept separate, and the exact storage destination, permitted readers, purpose, and retention/expiry are approved. This applies to initial uploads, cache saves, restores, promotions, and post-job snapshots.
+
+Required controls for any persistent ciphertext path:
+
+- Use the existing vetted authenticated-encryption format or another reviewed AEAD format. Bind payload ID, purpose, source identity, destination, workflow/job identity, expiry, and object version into authenticated metadata; minimize or separately protect that metadata because filenames, sizes and timestamps can still disclose behavior.
+- Never place an unwrapped key, OIDC token, Wormhole code, private URL, or other credential in the same artifact/cache as the ciphertext. Release the key only to the exact trusted workflow/job through a separate authenticated, short-lived authorization channel.
+- A cache key is not an authorization mechanism. Scope restore permissions narrowly, use immutable/versioned ciphertext object names, reject untrusted cache writers, and never restore plaintext into a job that can execute unreviewed pull-request code.
+- Set an explicit maximum retention and expiry, include cache/artifact deletion in lifecycle handling, and record that ordinary storage deletion is best effort. Encryption protects stored bytes but does not remove metadata leakage or authorize the underlying copying/use.
+- On restore, verify the ciphertext hash and authenticated metadata before decryption; decrypt only into the consuming job's private temporary directory. Ensure post-job cache-save behavior cannot capture the decrypted directory.
+
+No artifact/cache persistence adapter is currently implemented by this repository. The existing Magic Wormhole flow transfers ciphertext, decrypts to the receiver's private output directory, and this workflow now removes that plaintext directory with an unconditional cleanup step. Do not treat that cleanup as secure erasure.
 
 ## Why Magic Wormhole
 
@@ -126,11 +140,11 @@ The authorization decision still covers the exact payload and its use in CI. Do 
 - Deny fork pull requests, Dependabot events, `pull_request_target`, unreviewed branches, and workflows that execute untrusted code before payload access.
 - Do not execute untrusted pull-request code while plaintext or the Wormhole code is available. If a candidate revision needs testing against restricted data, require explicit maintainer approval and isolate data access from candidate-controlled code.
 - Give the job only the minimum token permissions required for OIDC and non-sensitive status reporting.
-- Do not publish real payloads, partial transfers, plaintext stages, Wormhole codes, or broker credentials as workflow artifacts or logs.
+- Do not publish real payloads or partial transfers as plaintext. Authenticated ciphertext may be retained as an artifact/cache only under the separate persistence rules above. Never store plaintext stages, unwrapped keys, Wormhole codes, or broker credentials in artifacts, caches, logs, or workflow outputs.
 
 ## CI test strategy
 
-The CI suite should remain hermetic, but its fixtures do not have to be synthetic. Non-synthetic fixtures are permitted when their exact data class, purpose, source, destination, trusted runner/workflow identity, and retention are explicitly authorized and recorded. Private payloads stay outside the public repository, caches, logs, and workflow artifacts; protected integration jobs receive them only through the local broker and encrypted Magic Wormhole transfer.
+The CI suite should remain hermetic, but its fixtures do not have to be synthetic. Non-synthetic fixtures are permitted when their exact data class, purpose, source, destination, trusted runner/workflow identity, and retention are explicitly authorized and recorded. Plaintext private payloads stay outside the public repository, caches, logs, and workflow artifacts. Protected integration jobs receive them through the local broker and encrypted Magic Wormhole transfer. A separate, explicitly authorized persistence path may retain only authenticated ciphertext in artifacts/caches, with keys released separately to trusted jobs.
 
 Test coverage must include:
 - eight-word code allocation, wrong code, code reuse, code expiry, separate transfer expiry, and code redaction;
@@ -139,7 +153,7 @@ Test coverage must include:
 - corrupted/truncated/reordered records, exact length/hash mismatch, and receiver acknowledgement failure;
 - receiver cancellation, sender disappearance, connection interruption, whole-transfer retry with a new code, and timeout enforcement;
 - path traversal/symlink/reparse/TOCTOU selection, maximum file/byte quotas, atomic publication, and cleanup failures;
-- no payload bytes, plaintext, code, or credentials in public workflow artifacts/logs.
+- no plaintext payload bytes, unwrapped keys, Wormhole codes, or credentials in artifacts, caches, workflow outputs, or logs; ciphertext-only retention must meet the separate authorization and expiry gate.
 
 Do not depend on the upstream public relays in ordinary CI tests. Use a local test mailbox server and Transit relay where practical, or mocked adapters for unit tests. A protected live-transfer test must verify both the broker and hosted runner.
 
