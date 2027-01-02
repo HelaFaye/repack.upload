@@ -70,15 +70,15 @@ a Windows-hosted broker deployment.
 ## Current mainline CI and receiver-workflow check
 
 The current `main` head is
-[`9fe99c187e2474b08ff7dd87433f49e7f8aa1b16`](https://github.com/HelaFaye/repack.upload/commit/9fe99c187e2474b08ff7dd87433f49e7f8aa1b16),
-committed on 2026-12-30. Its push-triggered unit/security run
-[#52727886461](https://github.com/HelaFaye/repack.upload/actions/runs/52727886461)
+[`e5346a3ae25d1c78530e44d8c0642a1e12213e26`](https://github.com/HelaFaye/repack.upload/commit/e5346a3ae25d1c78530e44d8c0642a1e12213e26),
+merged on 2027-01-02. Its post-merge push-triggered unit/security run
+[#53269964767](https://github.com/HelaFaye/repack.upload/actions/runs/53269964767)
 completed successfully on both `ubuntu-latest` and `windows-latest`.
 
-No `workflow_dispatch` run is recorded for that `main` head. The protected payload
-workflow is a manual-only workflow, so the ordinary green unit/security matrix does not
-prove that the receiver workflow, local broker, protected Environment, OIDC policy, tunnel,
-relay pairing or transfer path has been exercised. **No live transfer has been run.**
+No `workflow_dispatch` run is recorded for this `main` head. The protected payload
+workflow is manual-only, so the green unit/security matrix does not prove that the receiver
+workflow, local broker, protected Environment, OIDC policy, tunnel, relay pairing or
+transfer path has been exercised. **No live transfer has been run.**
 
 ## Measurement boundary
 
